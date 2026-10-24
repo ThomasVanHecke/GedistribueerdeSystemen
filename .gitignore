@@ -14,3 +14,7 @@ build
 .settings/*
 app/.settings/*
 app/bin/*
+
+# IDE
+.vscode
+.idea
