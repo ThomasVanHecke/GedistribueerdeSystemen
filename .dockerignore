@@ -1,0 +1,21 @@
+# Build output / caches (rebuilt inside the image)
+**/build
+**/.gradle
+**/bin
+**/.settings
+
+# Version control / IDEs
+.git
+.github
+.idea
+.vscode
+.project
+.classpath
+
+# Docs and non-build assets
+diagrams
+*.pdf
+*.msg
+*.vpp*
+*.bak*
+*.lck*

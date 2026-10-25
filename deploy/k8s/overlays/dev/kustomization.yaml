@@ -1,0 +1,17 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Development overlay. Point the images at your registry/namespace.
+# The CI pipeline overrides the tags with the commit SHA at deploy time.
+namespace: bulletinboard
+
+resources:
+  - ../../base
+
+images:
+  - name: ghcr.io/OWNER/bulletinboard-server
+    newName: ghcr.io/OWNER/bulletinboard-server
+    newTag: latest
+  - name: ghcr.io/OWNER/bulletinboard-client
+    newName: ghcr.io/OWNER/bulletinboard-client
+    newTag: latest

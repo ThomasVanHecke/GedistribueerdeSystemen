@@ -1,0 +1,70 @@
+name: CI/CD (Gitea + minikube)
+
+# Self-hosted test pipeline. It builds the Gradle project, builds the
+# server/client Docker images, loads them into the local minikube, and
+# applies the minikube overlay.
+#
+# Requirements on the machine that runs act_runner:
+#   - a host-mode runner label, e.g. `ubuntu-latest:host` (see deploy/README.md)
+#   - docker, minikube and kubectl installed and usable by the runner user
+#   - minikube running and kubectl pointing at it
+#
+# This file lives at the root of this repository (.gitea/workflows/).
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  IMAGE_TAG: ${{ gitea.sha }}
+  SERVER_IMAGE: bulletinboard-server:${{ gitea.sha }}
+  CLIENT_IMAGE: bulletinboard-client:${{ gitea.sha }}
+  OVERLAY: deploy/k8s/overlays/minikube
+  NAMESPACE: bulletinboard
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x gradlew
+
+      - name: Build (compile + tests)
+        run: ./gradlew build --no-daemon
+
+  deploy:
+    name: Images + deploy to minikube
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build images
+        run: |
+          docker build -f deploy/docker/server.Dockerfile -t "$SERVER_IMAGE" .
+          docker build -f deploy/docker/client.Dockerfile -t "$CLIENT_IMAGE" .
+
+      - name: Load images into minikube
+        run: |
+          minikube image load "$SERVER_IMAGE"
+          minikube image load "$CLIENT_IMAGE"
+
+      - name: Pin image tag in the minikube overlay
+        run: |
+          sed -i "s/newTag: .*/newTag: ${IMAGE_TAG}/g" "$OVERLAY/kustomization.yaml"
+
+      - name: Deploy
+        run: |
+          kubectl delete job chatclient-load -n "$NAMESPACE" --ignore-not-found
+          kubectl apply -k "$OVERLAY"
+          kubectl -n "$NAMESPACE" rollout status deployment/chatserver --timeout=180s

@@ -1,0 +1,17 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Optional: the PostgreSQL store for the upcoming DB-backed bulletin board.
+# The current (chat) server does not use it yet, so it is kept out of the
+# main base. Apply it separately once the server starts using a database:
+#
+#   kubectl apply -k deploy/k8s/postgres
+#
+# Note: the `bulletinboard` namespace must already exist (deploy the base first).
+
+namespace: bulletinboard
+
+resources:
+  - postgres-secret.yaml
+  - postgres-service.yaml
+  - postgres-statefulset.yaml

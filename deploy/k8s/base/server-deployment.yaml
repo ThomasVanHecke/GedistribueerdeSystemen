@@ -1,0 +1,49 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chatserver
+  namespace: bulletinboard
+  labels:
+    app: chatserver
+spec:
+  # HPA manages the replica count; this is only the initial value.
+  replicas: 2
+  selector:
+    matchLabels:
+      app: chatserver
+  template:
+    metadata:
+      labels:
+        app: chatserver
+    spec:
+      containers:
+        - name: chatserver
+          image: ghcr.io/OWNER/bulletinboard-server:latest
+          imagePullPolicy: IfNotPresent
+          # App already accepts the registry port as its first argument.
+          args: ["1099"]
+          ports:
+            - name: registry
+              containerPort: 1099
+          env:
+            # Advertise the pod IP in RMI stubs so clients can reach the
+            # remote object directly (the current code exports on an
+            # ephemeral port, so only the registry port is in the Service).
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: JAVA_TOOL_OPTIONS
+              value: "-Djava.rmi.server.hostname=$(POD_IP)"
+          readinessProbe:
+            tcpSocket:
+              port: 1099
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
