@@ -12,8 +12,10 @@ build
 *.lck*
 
 .settings/*
-app/.settings/*
-app/bin/*
+*/.settings/*
+*/bin/*
+*/.classpath
+*/.project
 
 # IDE
 .vscode
