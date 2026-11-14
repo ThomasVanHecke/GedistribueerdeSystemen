@@ -11,6 +11,9 @@ build
 *.bak*
 *.lck*
 
+#ignore the .idea (IntelliJ IDE) folder
+.idea/
+
 .settings/*
 app/.settings/*
 app/bin/*
