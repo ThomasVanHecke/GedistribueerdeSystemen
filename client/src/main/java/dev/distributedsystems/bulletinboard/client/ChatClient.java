@@ -22,6 +22,7 @@ public class ChatClient extends UnicastRemoteObject implements IChatClient {
     private String username;
     private Scanner scanner;
     private List<String> groups;
+    boolean hasQuit;
 
     public ChatClient(String host, int port) throws RemoteException, NotBoundException, UnknownHostException, IOException {
         super();
@@ -41,54 +42,96 @@ public class ChatClient extends UnicastRemoteObject implements IChatClient {
             String newInput = askUsername();
             isRegistered = this.chatService.register(this);
         }
-        System.out.println("Welcome to the chatroom");
+        hasQuit = false;
         this.chatService.broadcast(this.username, "entered the chatroom");
-        boolean hasQuit = false;
+        System.out.println("Welcome to the chatroom");
+
         while (!hasQuit && this.scanner.hasNextLine()) {
-            String chatInput = this.scanner.nextLine();
-            if (chatInput.startsWith("/bc")) {
-                String message = removePrefix(chatInput, "/bc");
-                this.chatService.broadcast(this.username, message);
-            } 
-            else if (chatInput.startsWith("/h")) {
-                System.out.println("/bc -> broadcast");
-            } else if (chatInput.startsWith("/create")) {
-                System.out.println("Creating new group...");
-                String name = removePrefix(chatInput, "/create");
-                boolean success = this.chatService.createGroup(name);
-                if (success) {
-                    System.out.println("Group successfully created");
-                }
-                success = this.chatService.joinGroup(name, this);
-                if (success) {
-                    System.out.println("Successfully joined the group");
-                    this.groups.add(name);
-                }
-            } else if (chatInput.startsWith("/join")) {
-                System.out.println("Joining group...");
-                String groupname = removePrefix(chatInput, "/join");
-                boolean success = this.chatService.joinGroup(groupname, this);
-                if (success) {
-                  this.groups.add(groupname);
-                  System.out.println("Successfully joined: " + groupname);
-                }
-            } else if (chatInput.startsWith("/group")) {
-                chatInput.trim();
-                String[] structure = removePrefix(chatInput, "/group").split(" ", 2);
-                String groupname = structure[0];
-                String message = structure[1];
-                this.chatService.sendGroupMessage(this.username, groupname, message);
-            } else if (chatInput.startsWith("/quit")) {
-              if (this.chatService.quit(this)) {
-                System.out.println("Successfully quited, BYE!");
-                hasQuit = true;
-              }
+            String chatInput = this.scanner.nextLine().trim();
+            if (chatInput.isEmpty()) {
+                continue;
             }
-            else {
-                System.out.println("Command not found, try /h for help");
+
+            // Splits op de eerste spatie om het commando te scheiden van eventuele argumenten
+            String command = chatInput.split(" ", 2)[0];
+            switch(command){
+                case "/h":
+                case "/help":
+                    printHelp();
+                    break;
+                case "/create":
+                    createGroup(chatInput);
+                    break;
+                case "/join":
+                    joinGroup(chatInput);
+                    break;
+                case "/group":
+                    sendGroup(chatInput);
+                    break;
+                case "/quit":
+                    quit();
+                    break;
+                default:
+                    broadcast(chatInput);
+                    break;
             }
         }
         UnicastRemoteObject.unexportObject(this, true);
+    }
+
+    private void broadcast(String chatInput) throws RemoteException {
+        //String message = removePrefix(chatInput, "/bc");
+        this.chatService.broadcast(this.username, chatInput);
+    }
+
+    private void quit() throws RemoteException {
+        if (this.chatService.quit(this)) {
+            System.out.println("Successfully quited, BYE!");
+            hasQuit = true;
+        }
+    }
+
+    private void sendGroup(String chatInput) throws RemoteException {
+        chatInput.trim();
+        String[] structure = removePrefix(chatInput, "/group").split(" ", 2);
+        String groupname = structure[0];
+        String message = structure[1];
+        this.chatService.sendGroupMessage(this.username, groupname, message);
+    }
+
+    private void joinGroup(String chatInput) throws RemoteException {
+        System.out.println("Joining group...");
+        String groupname = removePrefix(chatInput, "/join");
+        boolean success = this.chatService.joinGroup(groupname, this);
+        if (success) {
+            this.groups.add(groupname);
+            System.out.println("Successfully joined: " + groupname);
+        }
+    }
+
+    private void createGroup(String chatInput) throws RemoteException {
+        System.out.println("Creating new group...");
+        String name = removePrefix(chatInput, "/create");
+        boolean success = this.chatService.createGroup(name);
+        if (success) {
+            System.out.println("Group successfully created");
+        }
+        success = this.chatService.joinGroup(name, this);
+        if (success) {
+            System.out.println("Successfully joined the group");
+            this.groups.add(name);
+        }
+    }
+
+    private void printHelp() {
+        System.out.println("==================== HELP ====================");
+        System.out.println("/bc <bericht>        -> Stuur een bericht naar iedereen (broadcast)");
+        System.out.println("/create <groep>      -> Maak een nieuwe groep aan en word meteen lid");
+        System.out.println("/join <groep>        -> Word lid van een bestaande groep");
+        System.out.println("/group <gr> <bericht>-> Stuur een privébericht naar een specifieke groep");
+        System.out.println("/quit                -> Verlaat de chat en sluit af");
+        System.out.println("/h of /help          -> Toon dit overzicht van commando's");
+        System.out.println("==============================================");
     }
 
     public String removePrefix(String input, String prefix) {
