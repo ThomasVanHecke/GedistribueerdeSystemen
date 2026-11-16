@@ -8,7 +8,7 @@ public class App {
             if (args.length != 0){
                 if (Objects.equals(args[0], "ter")) {
                     ChatClient chatClient = new ChatClient("localhost", 1099);
-                    chatClient.chat();
+                    chatClient.chat("initial");
                 }
                 else if (Objects.equals(args[0], "gui")) {
                     new ClientUI("Client", "localhost", 1099);

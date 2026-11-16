@@ -5,33 +5,30 @@ import dev.distributedsystems.bulletinboard.api.IChatService;
 
 import javax.swing.*;
 import java.awt.*;
-import java.awt.event.ActionEvent;
-import java.awt.event.ActionListener;
 import java.io.IOException;
 import java.rmi.NotBoundException;
 import java.rmi.RemoteException;
 import java.rmi.UnknownHostException;
-import java.rmi.registry.LocateRegistry;
-import java.rmi.registry.Registry;
 import java.rmi.server.UnicastRemoteObject;
-import java.util.List;
 
-public class ClientUI extends UnicastRemoteObject implements IChatClient {
+public class ClientUI{
 
     private String host;
     private int port;
 
     private JTextArea chatArea;
     private JTextField messageField;
+    private JButton sendButton;
+
     private IChatService chatService;
-    private IChatClient client;
+    private ChatClient client;
     private String group;
 
     public ClientUI(String name, String host, int port) throws RemoteException, NotBoundException, UnknownHostException {
         SwingUtilities.invokeLater(() -> {
             try {
                 InitializeUI(name, host, port);
-            } catch (RemoteException e) {
+            } catch (IOException | NotBoundException e) {
                 throw new RuntimeException(e);
             }
         });
@@ -44,7 +41,7 @@ public class ClientUI extends UnicastRemoteObject implements IChatClient {
         System.exit(0);
     }
 
-    public void InitializeUI(String name, String host, int port) throws RemoteException {
+    public void InitializeUI(String name, String host, int port) throws IOException, NotBoundException {
 
         this.host = host;
         this.port = port;
@@ -69,17 +66,8 @@ public class ClientUI extends UnicastRemoteObject implements IChatClient {
         messageField = new JTextField();
         messageField.setEnabled(false);
         inputPanel.add(messageField);
-        JButton sendButton = new JButton("Send");
+        sendButton = new JButton("Send");
         sendButton.setEnabled(false);
-        sendButton.addActionListener(e -> {
-            chatArea.append("You: " + messageField.getText().trim() + "\n");
-            try {
-                client.receiveMessage(messageField.getText().trim());
-            } catch (RemoteException ex) {
-                throw new RuntimeException(ex);
-            }
-            messageField.setText("");
-        });
         inputPanel.add(sendButton);
 
         JLabel usernameLabel = new JLabel("Username:");
@@ -88,18 +76,24 @@ public class ClientUI extends UnicastRemoteObject implements IChatClient {
         JTextField usernameField = new JTextField();
         inputPanel.add(usernameField);
 
-        JButton connectButton = createConnectButton(usernameField, sendButton);
+        JButton connectButton = createConnectButton(usernameField);
         inputPanel.add(connectButton);
 
+        sendButton.addActionListener(e -> {
+            try {
+                client.chat(messageField.getText().trim());
+            } catch (IOException ex) {
+                throw new RuntimeException(ex);
+            }
+            messageField.setText("");
+        });
+
         JButton quitButton = new JButton("Quit");
-        quitButton.addActionListener(new ActionListener() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                try {
-                    shutdown();
-                } catch (RemoteException ex) {
-                    throw new RuntimeException(ex);
-                }
+        quitButton.addActionListener(e -> {
+            try {
+                shutdown();
+            } catch (RemoteException ex) {
+                throw new RuntimeException(ex);
             }
         });
 
@@ -107,7 +101,7 @@ public class ClientUI extends UnicastRemoteObject implements IChatClient {
         frame.setVisible(true);
     }
 
-    private JButton createConnectButton(JTextField usernameField, JButton sendButton) {
+    private JButton createConnectButton(JTextField usernameField) {
         JButton connectButton = new JButton("Connect");
         connectButton.addActionListener(e -> {
             String usernameInput = usernameField.getText();
@@ -118,46 +112,33 @@ public class ClientUI extends UnicastRemoteObject implements IChatClient {
             }
             else {
                 chatArea.append("Please enter a username" + "\n");
-                try {
-                    shutdown();
-                } catch (RemoteException ex) {
-                    throw new RuntimeException(ex);
-                }
+//                try {
+//                    shutdown();
+//                } catch (RemoteException ex) {
+//                    throw new RuntimeException(ex);
+//                }
+                return;
             }
+            connectButton.setEnabled(false);
+            usernameField.setEnabled(false);
             try {
-                client = new ChatClient("localhost", 1099);
-                client.connect();
+                client = new ChatClient(host, port);
+                client.setMessageHandler(msg -> SwingUtilities.invokeLater(() -> chatArea.append(msg + "\n")));
+                chatService = client.connect(usernameInput);
+                boolean ok = chatService.register(client);
+                if (!ok) {
+                    chatArea.append("Username already taken\n");
+                    return;
+                }
                 messageField.setEnabled(true);
                 sendButton.setEnabled(true);
                 messageField.requestFocus();
                 chatArea.append("You're connected to chatService, initiate the conversation"+"\n");
-            } catch (IOException ex) {
-                ex.printStackTrace();
-            } catch (NotBoundException ex) {
+            }
+              catch (NotBoundException | IOException ex) {
                 throw new RuntimeException(ex);
             }
-
         });
         return connectButton;
-    }
-
-    @Override
-    public void receiveMessage(String message) throws RemoteException {
-        chatArea.append(message + "\n");
-    }
-
-    @Override
-    public String getUsername() throws RemoteException {
-        return "";
-    }
-
-    @Override
-    public List<String> getGroups() throws RemoteException {
-        return List.of();
-    }
-
-    @Override
-    public void connect() throws RemoteException, NotBoundException {
-        System.out.println("Connecting to " + host + ":" + port);
     }
 }
