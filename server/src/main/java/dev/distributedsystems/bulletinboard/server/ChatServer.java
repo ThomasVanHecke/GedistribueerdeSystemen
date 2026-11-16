@@ -1,8 +1,6 @@
 package dev.distributedsystems.bulletinboard.server;
 
 import dev.distributedsystems.bulletinboard.api.Env;
-import dev.distributedsystems.bulletinboard.api.IChatClient;
-import dev.distributedsystems.bulletinboard.api.IChatGroup;
 import dev.distributedsystems.bulletinboard.api.IChatService;
 import dev.distributedsystems.bulletinboard.api.IZookeeper;
 import dev.distributedsystems.bulletinboard.api.Mailbox;
@@ -10,16 +8,9 @@ import dev.distributedsystems.bulletinboard.api.Mailbox;
 import java.rmi.registry.LocateRegistry;
 import java.rmi.registry.Registry;
 import java.rmi.server.UnicastRemoteObject;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 
 public class ChatServer {
-
-  private final List<IChatClient> activeClients = new ArrayList<>();
-  private final Map<String, IChatGroup> activeGroups = new HashMap<>();
 
   private ChatService service;
   private IChatService stub;
@@ -28,7 +19,7 @@ public class ChatServer {
   public void start() throws Exception {
     IZookeeper zooKeeper = connectZooKeeper();
 
-    service = new ChatService(activeClients, activeGroups);
+    service = new ChatService();
     stub = (IChatService) UnicastRemoteObject.exportObject(service, 0);
 
     int index = zooKeeper.subscribe(stub);

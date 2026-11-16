@@ -27,12 +27,10 @@ public class ChatClient {
   private final ScheduledExecutorService discovery;
   private final Random random = new Random();
   private final int interval;
-  private final String username;
 
   public ChatClient(String host, int port) throws Exception {
     this.zooKeeper = connect(host, port);
     this.interval = Env.getInt("MAILBOX_INTERVAL", 100);
-    this.username = Env.get("CLIENT_NAME", "client-" + ProcessHandle.current().pid());
     this.discovery = Executors.newSingleThreadScheduledExecutor(r -> {
       Thread thread = new Thread(r, "zookeeper-discovery");
       thread.setDaemon(true);
