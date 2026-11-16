@@ -14,4 +14,7 @@ public interface IChatService extends Remote {
   public boolean sendGroupMessage(String sender, String group, String message) throws RemoteException;
   public boolean createGroup(String name) throws RemoteException;
   public boolean joinGroup(String name, IChatClient client) throws RemoteException; 
+  // TODO: MessageException
+  public void add(int mailbox, Message message) throws RemoteException;
+  public Message get(int mailbox, String tag) throws RemoteException;
 }
