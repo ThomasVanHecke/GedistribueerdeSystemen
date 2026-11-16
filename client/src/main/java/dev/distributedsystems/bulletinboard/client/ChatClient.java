@@ -15,9 +15,8 @@ import java.util.List;
 import java.util.Scanner;
 
 public class ChatClient extends UnicastRemoteObject implements IChatClient {
-    private String host;
-    private int port;
-    private Registry registry;
+    private final String host;
+    private final int port;
     private IChatService chatService;
     private String username;
     private Scanner scanner;
@@ -28,13 +27,17 @@ public class ChatClient extends UnicastRemoteObject implements IChatClient {
         super();
         this.host = host;
         this.port = port;
-        this.registry = LocateRegistry.getRegistry(this.host, this.port);
-        this.chatService = (IChatService) this.registry.lookup("ChatService");
         this.scanner = new Scanner(System.in);
         this.groups = new ArrayList<String>();
     }
 
-    public void chat() throws RemoteException, IOException {
+    public void connect() throws RemoteException, NotBoundException {
+        Registry registry = LocateRegistry.getRegistry(this.host, this.port);
+        this.chatService = (IChatService) registry.lookup("ChatService");
+    }
+
+    public void chat() throws RemoteException, IOException, NotBoundException {
+        connect();
         String input = askUsername();
         boolean isRegistered = this.chatService.register(this);
         while (!isRegistered) {
@@ -128,7 +131,7 @@ public class ChatClient extends UnicastRemoteObject implements IChatClient {
         System.out.println("/bc <bericht>        -> Stuur een bericht naar iedereen (broadcast)");
         System.out.println("/create <groep>      -> Maak een nieuwe groep aan en word meteen lid");
         System.out.println("/join <groep>        -> Word lid van een bestaande groep");
-        System.out.println("/group <gr> <bericht>-> Stuur een privébericht naar een specifieke groep");
+        System.out.println("/group <gr> <bericht>-> Stuur een privebericht naar een specifieke groep");
         System.out.println("/quit                -> Verlaat de chat en sluit af");
         System.out.println("/h of /help          -> Toon dit overzicht van commando's");
         System.out.println("==============================================");

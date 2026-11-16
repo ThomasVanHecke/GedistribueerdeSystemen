@@ -18,14 +18,23 @@ import java.util.List;
 
 public class ClientUI extends UnicastRemoteObject implements IChatClient {
 
+    private String host;
+    private int port;
+
     private JTextArea chatArea;
     private JTextField messageField;
     private IChatService chatService;
     private IChatClient client;
     private String group;
 
-    public ClientUI(String name) throws RemoteException, NotBoundException, UnknownHostException {
-        SwingUtilities.invokeLater(() -> InitializeUI(name));
+    public ClientUI(String name, String host, int port) throws RemoteException, NotBoundException, UnknownHostException {
+        SwingUtilities.invokeLater(() -> {
+            try {
+                InitializeUI(name, host, port);
+            } catch (RemoteException e) {
+                throw new RuntimeException(e);
+            }
+        });
     }
 
     private void shutdown() throws RemoteException {
@@ -35,7 +44,11 @@ public class ClientUI extends UnicastRemoteObject implements IChatClient {
         System.exit(0);
     }
 
-    public void InitializeUI(String name){
+    public void InitializeUI(String name, String host, int port) throws RemoteException {
+
+        this.host = host;
+        this.port = port;
+
         JFrame frame = new JFrame();
         frame.setTitle(name);
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
@@ -102,7 +115,6 @@ public class ClientUI extends UnicastRemoteObject implements IChatClient {
                 connectButton.setEnabled(false);
                 connectButton.setVisible(false);
                 usernameField.setEditable(false);
-
             }
             else {
                 chatArea.append("Please enter a username" + "\n");
@@ -113,8 +125,8 @@ public class ClientUI extends UnicastRemoteObject implements IChatClient {
                 }
             }
             try {
-                ChatClient client = new ChatClient("localhost", 1099);
-                client.chat();
+                client = new ChatClient("localhost", 1099);
+                client.connect();
                 messageField.setEnabled(true);
                 sendButton.setEnabled(true);
                 messageField.requestFocus();
@@ -131,6 +143,7 @@ public class ClientUI extends UnicastRemoteObject implements IChatClient {
 
     @Override
     public void receiveMessage(String message) throws RemoteException {
+        chatArea.append(message + "\n");
     }
 
     @Override
@@ -143,8 +156,8 @@ public class ClientUI extends UnicastRemoteObject implements IChatClient {
         return List.of();
     }
 
-    public static void main(String[] args) throws RemoteException, NotBoundException {
-        new ClientUI("ClientUI");
+    @Override
+    public void connect() throws RemoteException, NotBoundException {
+        System.out.println("Connecting to " + host + ":" + port);
     }
-
 }

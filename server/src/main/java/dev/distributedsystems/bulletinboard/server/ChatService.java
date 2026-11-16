@@ -26,6 +26,7 @@ public class ChatService extends UnicastRemoteObject implements IChatService {
     boolean isRegistered = false;
     if (isUsernameUnique(client.getUsername())) {
       isRegistered = this.activeClients.add(client);
+      System.out.println(client.getUsername() + " has joined the chat.");
     }
     return isRegistered;
   }
