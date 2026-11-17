@@ -12,7 +12,6 @@ build
 *.lck*
 
 .settings/*
-<<<<<<< Updated upstream
 */.settings/*
 */bin/*
 */.classpath
@@ -27,9 +26,5 @@ build
 *.db
 *.db-shm
 *.db-wal
-=======
-app/.settings/*
-app/bin/*
 
 .env
->>>>>>> Stashed changes
