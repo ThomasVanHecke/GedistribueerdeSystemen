@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: chatserver
+  namespace: bulletinboard
+  labels:
+    app: chatserver
+spec:
+  # Clients look up "ChatService" through this Service (port 1099). The
+  # returned stub advertises the pod IP and its ephemeral RMI port, which
+  # in-cluster clients reach directly; no second Service port is needed.
+  type: ClusterIP
+  selector:
+    app: chatserver
+  ports:
+    - name: registry
+      port: 1099
+      targetPort: registry

@@ -15,5 +15,19 @@ build
 .idea/
 
 .settings/*
-app/.settings/*
-app/bin/*
+*/.settings/*
+*/bin/*
+*/.classpath
+*/.project
+
+# IDE
+.vscode
+.idea
+
+# Local configuration and SQLite databases
+.env
+*.db
+*.db-shm
+*.db-wal
+
+.env

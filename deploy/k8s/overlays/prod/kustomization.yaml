@@ -1,0 +1,17 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Production overlay. The CI pipeline runs `kustomize edit set image` to pin
+# both images to the exact commit SHA before applying this overlay.
+namespace: bulletinboard
+
+resources:
+  - ../../base
+
+images:
+  - name: ghcr.io/OWNER/bulletinboard-server
+    newName: ghcr.io/OWNER/bulletinboard-server
+    newTag: latest
+  - name: ghcr.io/OWNER/bulletinboard-client
+    newName: ghcr.io/OWNER/bulletinboard-client
+    newTag: latest

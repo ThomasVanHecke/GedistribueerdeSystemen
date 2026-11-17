@@ -1,39 +1,36 @@
 package dev.distributedsystems.bulletinboard.client;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
 import java.util.Objects;
 import java.util.Scanner;
-
-import dev.distributedsystems.bulletinboard.api.IChatService;
+import dev.distributedsystems.bulletinboard.api.Env;
 
 public class App {
-    static String HOST = "localhost";
-    static int PORT = 1099;
+  public static void main(String[] args) throws Exception {
+        if (args.length != 0){
+            if (Objects.equals(args[0], "ter")) {
+                String mode = Env.get("MODE", "auto");
+                ChatClient chatClient = new ChatClient(
+                        Env.get("ZOOKEEPER_HOST", "localhost"),
+                        Env.getInt("ZOOKEEPER_PORT", 1099));
 
-    public static void main(String[] args) {
-        try {
-            if (args.length != 0){
-                if (Objects.equals(args[0], "ter")) {
-                    ChatClient chatClient = new ChatClient(HOST, PORT);
-                    Scanner sc = new Scanner(System.in);
-                    System.out.print("Provide username: ");
-                    String username = sc.nextLine().trim();
-                    // username wordt gezet
-                    IChatService chatService = chatClient.connect(username); 
-                    chatService.register(chatClient);
-                    chatClient.chatTerminal(sc);
-                }
-                else if (Objects.equals(args[0], "gui")) {
-                    new ClientUI("Client", HOST, PORT);
+                chatClient.startDiscovery();
+
+                switch (mode) {
+                    case "verify" -> System.exit(chatClient.verify() ? 0 : 1);
+                    case "auto" -> chatClient.auto();
+                    default -> {
+                        System.err.println("unknown MODE '" + mode + "' (expected verify or auto)");
+                        System.exit(2);
+                    }
                 }
             }
-            else {
-                System.out.println("Usage: java App [ter] [gui]");
+            else if (Objects.equals(args[0], "gui")) {
+                new ClientUI("Client",Env.get("ZOOKEEPER_HOST", "localhost"),
+                        Env.getInt("ZOOKEEPER_PORT", 1099));
             }
-        } catch (Exception e) {
-            // TODO: handle exception
-            e.printStackTrace();
+        }
+        else {
+            System.out.println("Usage: java App [ter] [gui]");
         }
     }
 }

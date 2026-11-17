@@ -1,0 +1,51 @@
+# Local demo: one zookeeper, one server, one client.
+services:
+  zookeeper:
+    build:
+      # root of project
+      context: ../..
+      dockerfile: deploy/docker/zookeeper.Dockerfile
+    networks:
+      - bulletinboard
+    environment:
+      ZOOKEEPER_PORT: 1099
+      ZOOKEEPER_EXPORT_PORT: 1100
+    env_file:
+      - path: ../../.env
+        required: false
+
+  server:
+    build:
+      # root of project
+      context: ../..
+      dockerfile: deploy/docker/server.Dockerfile
+    networks:
+      - bulletinboard
+    depends_on:
+      - zookeeper
+    # environment attribute has precedence over env_file
+    environment:
+      ZOOKEEPER_HOST: "zookeeper"
+    env_file:
+      - path: ../../.env
+        required: false
+  client:
+    build:
+      # root of project
+      context: ../..
+      dockerfile: deploy/docker/client.Dockerfile
+    networks:
+      - bulletinboard
+    depends_on:
+      - zookeeper
+      - server
+    # environment attribute has precedence over env_file
+    environment:
+      ZOOKEEPER_HOST: "zookeeper"
+      MODE: "auto"
+    env_file:
+      - path: ../../.env
+        required: false
+
+networks:
+  bulletinboard:
