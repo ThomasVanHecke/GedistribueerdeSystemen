@@ -79,6 +79,7 @@ public class ClientUI{
 
         sendButton.addActionListener(e -> {
             try {
+                client.
                 client.chat(messageField.getText().trim());
             } catch (IOException ex) {
                 throw new RuntimeException(ex);
@@ -122,18 +123,13 @@ public class ClientUI{
             try {
                 client = new ChatClient(host, port);
                 client.setMessageHandler(msg -> SwingUtilities.invokeLater(() -> chatArea.append(msg + "\n")));
-                chatService = client.connect(usernameInput);
-                boolean ok = chatService.register(client);
-                if (!ok) {
-                    chatArea.append("Username already taken\n");
-                    return;
-                }
+                //TODO: Hier moet de client verbinden.
                 messageField.setEnabled(true);
                 sendButton.setEnabled(true);
                 messageField.requestFocus();
                 chatArea.append("You're connected to chatService, initiate the conversation"+"\n");
             }
-              catch (NotBoundException | IOException ex) {
+              catch (Exception ex) {
                 throw new RuntimeException(ex);
             }
         });
