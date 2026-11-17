@@ -14,8 +14,8 @@ import java.util.List;
  * ChatService
  */
 public class ChatService extends UnicastRemoteObject implements IChatService {
-  private List<IChatClient> activeClients;
-  private Map<String, IChatGroup> activeGroups;
+  private final List<IChatClient> activeClients;
+  private final Map<String, IChatGroup> activeGroups;
 
   public ChatService(List<IChatClient> activeClients, Map<String, IChatGroup> activeGroups) throws RemoteException {
     this.activeClients = activeClients;
@@ -33,7 +33,7 @@ public class ChatService extends UnicastRemoteObject implements IChatService {
 
   public boolean quit(IChatClient client) throws RemoteException {
     boolean hasQuit = false;
-    boolean hasQuitGroups = false;
+    boolean hasQuitGroups;
     if (this.activeClients.contains(client)) {
       hasQuit = this.activeClients.remove(client);
     }
@@ -45,6 +45,7 @@ public class ChatService extends UnicastRemoteObject implements IChatService {
       }
     }
     hasQuitGroups = true;
+    System.out.println(client.getUsername() + " has left the chat.");
     return hasQuit && hasQuitGroups;
   }
 

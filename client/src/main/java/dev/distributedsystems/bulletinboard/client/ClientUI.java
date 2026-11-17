@@ -1,6 +1,5 @@
 package dev.distributedsystems.bulletinboard.client;
 
-import dev.distributedsystems.bulletinboard.api.IChatClient;
 import dev.distributedsystems.bulletinboard.api.IChatService;
 
 import javax.swing.*;
@@ -9,7 +8,6 @@ import java.io.IOException;
 import java.rmi.NotBoundException;
 import java.rmi.RemoteException;
 import java.rmi.UnknownHostException;
-import java.rmi.server.UnicastRemoteObject;
 
 public class ClientUI{
 

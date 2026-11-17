@@ -1,10 +1,9 @@
+
 package dev.distributedsystems.bulletinboard.client;
 
 import dev.distributedsystems.bulletinboard.api.IChatClient;
 import dev.distributedsystems.bulletinboard.api.IChatService;
 
-import java.io.IOException;
-import java.net.UnknownHostException;
 import java.rmi.NotBoundException;
 import java.rmi.RemoteException;
 import java.rmi.registry.LocateRegistry;
@@ -12,128 +11,194 @@ import java.rmi.registry.Registry;
 import java.rmi.server.UnicastRemoteObject;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+import java.util.Scanner;
+import java.util.function.Consumer;
 
 public class ChatClient extends UnicastRemoteObject implements IChatClient {
+
     private final String host;
     private final int port;
+
     private IChatService chatService;
     private String username;
-    private final List<String> groups;
-    private java.util.function.Consumer<String> messageHandler = System.out::println;
-    boolean hasQuit;
 
-    public ChatClient(String host, int port) throws RemoteException, NotBoundException, UnknownHostException, IOException {
+    private final List<String> groups;
+    private Consumer<String> messageHandler = System.out::println;
+
+    private volatile boolean hasQuit = false;
+
+    public ChatClient(String host, int port) throws RemoteException {
         super();
         this.host = host;
         this.port = port;
-        this.groups = new ArrayList<String>();
+        this.groups = new ArrayList<>();
     }
 
-    public IChatService connect(String username) throws RemoteException, NotBoundException {
+    // ---------------- CONNECTION ----------------
+
+    public IChatService connect(String username)
+            throws RemoteException, NotBoundException {
+
         this.username = username;
-        Registry registry = LocateRegistry.getRegistry(this.host, this.port);
-        return this.chatService = (IChatService) registry.lookup("ChatService");
+
+        Registry registry = LocateRegistry.getRegistry(host, port);
+
+        this.chatService =
+                (IChatService) registry.lookup("ChatService");
+
+        return chatService;
     }
 
-    public void chat(String chatInput) throws IOException {
-        chatInput = chatInput.trim();
-        if (chatInput.isEmpty()) return;
+    //chat func voor zowel de terminal als de GUI
+    public void chat(String chatInput) throws RemoteException {
+        if (chatInput == null || chatInput.isBlank() || hasQuit) {
+            return;
+        }
 
-        String command = chatInput.split(" ", 2)[0];
+        String input = chatInput.trim();
+        String[] parts = input.split("\\s+", 2);
+
+        String command = parts[0];
+        String arguments = parts.length > 1 ? parts[1].trim() : "";
+
         switch (command) {
             case "/h":
-            case "/help":   printHelp(); break;
-            case "/create": createGroup(chatInput); break;
-            case "/join":   joinGroup(chatInput); break;
-            case "/group":  sendGroup(chatInput); break;
+            case"/help":    printHelp(); break;
+            case "/create": createGroup(arguments); break;
+            case "/join":   joinGroup(arguments); break;
+            case "/group":  sendGroup(arguments); break;
             case "/quit":   quit(); break;
-            default:        broadcast(chatInput); break;
+            default:
+                if (command.startsWith("/")) {
+                    messageHandler.accept(
+                            "Unknown command. Type /help for help."
+                    );
+                } else {
+                    broadcast(input);
+                }
+                break;
         }
     }
 
-    private void broadcast(String chatInput) throws RemoteException {
-        //String message = removePrefix(chatInput, "/bc");
-        this.chatService.broadcast(this.username, chatInput);
+    // Wordt aangeroepen nadat de gebruiker geregistreerd is.
+    public void chatTerminal(Scanner scanner) throws RemoteException {
+
+        Objects.requireNonNull(scanner);
+
+        try {
+            messageHandler.accept("Welcome to the chatroom!");
+            chatService.broadcast(username, "entered the chatroom");
+            while (!hasQuit && scanner.hasNextLine()) {
+                String input = scanner.nextLine();
+                chat(input);
+            }
+        } finally {
+            try {
+                // Automatisch afmelden wanneer de terminalinput stopt.
+                if (!hasQuit && chatService != null) {
+                    chatService.quit(this);
+                    hasQuit = true;
+                }
+            } finally {
+                UnicastRemoteObject.unexportObject(this, true);
+            }
+        }
+    }
+
+    private void broadcast(String message) throws RemoteException {
+        chatService.broadcast(username, message);
+    }
+
+    private void createGroup(String name) throws RemoteException {
+        if (name.isBlank()) {
+            messageHandler.accept("Usage: /create <group>");
+            return;
+        }
+        messageHandler.accept("Creating new group...");
+        boolean success = chatService.createGroup(name);
+        if (!success) {
+            messageHandler.accept("Could not create group: " + name);
+            return;
+        }
+        messageHandler.accept("Group successfully created.");
+        boolean joined = chatService.joinGroup(name, this);
+        if (joined) {
+            if (!groups.contains(name)) {
+                groups.add(name);
+            }
+
+            messageHandler.accept("Successfully joined group: " + name);
+        } else {
+            messageHandler.accept("Could not join group: " + name);
+        }
+    }
+
+    private void joinGroup(String name) throws RemoteException {
+        if (name.isBlank()) {
+            messageHandler.accept("Usage: /join <group>");
+            return;
+        }
+        messageHandler.accept("Joining group...");
+        boolean success = chatService.joinGroup(name, this);
+        if (success) {
+            if (!groups.contains(name)) {
+                groups.add(name);
+            }
+            messageHandler.accept("Successfully joined: " + name);
+        } else {
+            messageHandler.accept("Could not join group: " + name);
+        }
+    }
+
+    private void sendGroup(String arguments) throws RemoteException {
+        String[] parts = arguments.split("\\s+", 2);
+        if (parts.length < 2 || parts[1].isBlank()) {
+            messageHandler.accept("Usage: /group <group> <message>");
+            return;
+        }
+        String groupname = parts[0];
+        String message = parts[1];
+        chatService.sendGroupMessage(username, groupname, message);
     }
 
     private void quit() throws RemoteException {
-        if (this.chatService.quit(this)) {
-            messageHandler.accept("Successfully quited, BYE!");
+        if (chatService.quit(this)) {
+            messageHandler.accept("Successfully quit. BYE!");
             hasQuit = true;
-        }
-    }
-
-    private void sendGroup(String chatInput) throws RemoteException {
-        chatInput.trim();
-        String[] structure = removePrefix(chatInput, "/group").split(" ", 2);
-        String groupname = structure[0];
-        String message = structure[1];
-        this.chatService.sendGroupMessage(this.username, groupname, message);
-    }
-
-    private void joinGroup(String chatInput) throws RemoteException {
-        messageHandler.accept("Joining group...");
-        String groupname = removePrefix(chatInput, "/join");
-        boolean success = this.chatService.joinGroup(groupname, this);
-        if (success) {
-            this.groups.add(groupname);
-            messageHandler.accept("Successfully joined: " + groupname);
-        }
-    }
-
-    private void createGroup(String chatInput) throws RemoteException {
-        messageHandler.accept("Creating new group...");
-        String name = removePrefix(chatInput, "/create");
-        boolean success = this.chatService.createGroup(name);
-        if (success) {
-            messageHandler.accept("Group successfully created");
-        }
-        success = this.chatService.joinGroup(name, this);
-        if (success) {
-            messageHandler.accept("Successfully joined the group");
-            this.groups.add(name);
         }
     }
 
     private void printHelp() {
         String message = """
-            ==================== HELP ====================
-            /bc <bericht>        -> Stuur een bericht naar iedereen (broadcast)
-            /create <groep>      -> Maak een nieuwe groep aan en word meteen lid
-            /join <groep>        -> Word lid van een bestaande groep
-            /group <gr> <bericht>-> Stuur een privebericht naar een specifieke groep
-            /quit                -> Verlaat de chat en sluit af
-            /h of /help          -> Toon dit overzicht van commando's
-            ==============================================""";
+                ==================== HELP ====================
+                /create <groep>       -> Maak een groep en word lid
+                /join <groep>         -> Word lid van een bestaande groep
+                /group <gr> <bericht> -> Stuur een bericht naar een groep
+                /quit                 -> Verlaat de chat
+                /h of /help           -> Toon deze help
+                ==============================================
+                """;
+
         messageHandler.accept(message);
     }
 
-    //TODO: Check dat als bvb /create ook effectief een arg wordt gegeven
-    // Anders kan het zijn dat met de +1 er een out-of-bounds is.
-    public String removePrefix(String input, String prefix) {
-        String res;
-        if (input.isEmpty() || prefix.isEmpty()) {
-            res = "";
-        } else {
-            res = input.substring(prefix.length() + 1);
-        }
-        return res;
+    public void setMessageHandler(Consumer<String> handler) {
+        this.messageHandler = Objects.requireNonNull(handler);
     }
 
-    //Message Handler nodig voor de UI up te daten.
-    public void setMessageHandler(java.util.function.Consumer<String> handler){
-        this.messageHandler = handler;
-    }
-
+    @Override
     public void receiveMessage(String message) throws RemoteException {
         messageHandler.accept(message);
     }
 
+    @Override
     public String getUsername() throws RemoteException {
-        return this.username;
+        return username;
     }
 
+    @Override
     public List<String> getGroups() throws RemoteException {
-      return this.groups;
+        return new ArrayList<>(groups);
     }
 }
