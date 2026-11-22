@@ -11,4 +11,4 @@ plugins {
 }
 
 rootProject.name = "Project"
-include("api", "crypto", "server", "client", "zookeeper")
+include("api", "crypto", "server", "client")

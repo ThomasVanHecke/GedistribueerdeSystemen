@@ -1,0 +1,32 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: chatserver-headless
+  namespace: bulletinboard
+  labels:
+    app: chatserver
+spec:
+  # Headless service: DNS returns one A record per server pod. Servers use this
+  # name as a seed service so they can discover every other pod, including
+  # replicas created by the HPA.
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: chatserver
+  ports:
+    - name: gossip
+      port: 5001
+      targetPort: gossip
+      protocol: UDP
+    - name: registry
+      port: 1099
+      targetPort: registry
+      protocol: TCP
+    - name: chat-stub
+      port: 1100
+      targetPort: chat-stub
+      protocol: TCP
+    - name: peer-registry
+      port: 1199
+      targetPort: peer-registry
+      protocol: TCP

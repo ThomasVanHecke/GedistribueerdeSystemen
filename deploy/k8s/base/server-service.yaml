@@ -6,8 +6,8 @@ metadata:
   labels:
     app: chatserver
 spec:
-  # Clients look up "ChatService" through this Service (port 1099). The
-  # returned stub advertises the pod IP and its ephemeral RMI port, which
+  # Clients look up "chatservice" through this Service (port 1099). The
+  # returned stub advertises the pod IP and its fixed RMI port (1100), which
   # in-cluster clients reach directly; no second Service port is needed.
   type: ClusterIP
   selector:

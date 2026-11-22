@@ -18,27 +18,13 @@ spec:
     spec:
       restartPolicy: Never
       containers:
-        # The current client hardcodes localhost:1099. This sidecar bridges
-        # that loopback address to the chat server Service so the existing
-        # client works unmodified in-cluster. Remove once the client reads
-        # its server address from config.
-        - name: rmi-proxy
-          image: alpine/socat:latest
-          args:
-            - "TCP-LISTEN:1099,fork,reuseaddr,bind=127.0.0.1"
-            - "TCP:chatserver.bulletinboard.svc.cluster.local:1099"
         - name: client
           image: ghcr.io/OWNER/bulletinboard-client:latest
           imagePullPolicy: IfNotPresent
-          command: ["/bin/sh", "-c"]
-          args:
-            - |
-              # Give the proxy a moment to start, then run one scripted
-              # session using the pod name as a unique username.
-              sleep 2
-              printf '%s\n/bc hello from %s\n/quit\n' "$POD_NAME" "$POD_NAME" | /app/bin/client
           env:
-            - name: POD_NAME
-              valueFrom:
-                fieldRef:
-                  fieldPath: metadata.name
+            # The client asks any server for a random entry point via the
+            # membership endpoint, then calls only put/get on that server.
+            - name: CLIENT_SEEDS
+              value: "chatserver:1099"
+            - name: MODE
+              value: "verify"

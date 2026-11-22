@@ -1,184 +1,256 @@
 package dev.distributedsystems.bulletinboard.client;
 
+import dev.distributedsystems.bulletinboard.api.DataSourceException;
+import dev.distributedsystems.bulletinboard.api.DoubleHashedLocation;
 import dev.distributedsystems.bulletinboard.api.EncryptedPayload;
 import dev.distributedsystems.bulletinboard.api.Env;
 import dev.distributedsystems.bulletinboard.api.IChatService;
-import dev.distributedsystems.bulletinboard.api.IZookeeper;
+import dev.distributedsystems.bulletinboard.api.IMembership;
+import dev.distributedsystems.bulletinboard.api.LocationEmptyException;
+import dev.distributedsystems.bulletinboard.api.ServerInfo;
+import dev.distributedsystems.bulletinboard.api.SingleHashedLocation;
+import java.net.InetSocketAddress;
 import java.rmi.RemoteException;
 import java.rmi.registry.LocateRegistry;
 import java.rmi.registry.Registry;
 import java.security.InvalidKeyException;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
-import javax.crypto.*;
+import javax.crypto.KeyGenerator;
+import javax.crypto.NoSuchPaddingException;
+import javax.crypto.SecretKey;
 
 /**
- * Minimal chat client: discovers server stubs through ZooKeeper, routes a
- * mailbox index to the owning server, stores a message and reads it back.
+ * Chat client. It bootstraps a membership stub from configured seeds, asks the
+ * membership endpoint for one random server, and sends all operations to that
+ * one server. The server performs any ring-based forwarding internally.
  */
 public class ChatClient {
 
-    private final IZookeeper zooKeeper;
-    private final List<IChatService> servers = new CopyOnWriteArrayList<>();
-    private final ScheduledExecutorService discovery;
-    private final SecureRandom random = new SecureRandom();
-    private final int interval;
+    private record Connection(IMembership membership, ServerInfo server, IChatService chatService) {}
 
-    public ChatClient(String host, int port) throws Exception {
-        this.zooKeeper = connect(host, port);
-        this.interval = Env.getInt("MAILBOX_INTERVAL", 100);
-        this.discovery = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread thread = new Thread(r, "zookeeper-discovery");
-            thread.setDaemon(true);
-            return thread;
-        });
+    private final List<InetSocketAddress> seeds;
+    private final SecureRandom random = new SecureRandom();
+    private volatile Connection connection;
+
+    public ChatClient() throws Exception {
+        this.seeds = parseSeeds();
+        connect();
     }
 
-    public void startDiscovery() {
-        long period = Env.getInt("DISCOVERY_INTERVAL_MS", 30_000);
-        discovery.scheduleAtFixedRate(this::refreshServers, 0, period, TimeUnit.MILLISECONDS);
+    public void connect() throws Exception {
+        long deadline = System.currentTimeMillis() + Env.getInt("CONNECT_TIMEOUT_MS", 30_000);
+        Exception lastFailure = null;
+
+        while (true) {
+            try {
+                this.connection = resolveConnection(bootstrapMembershipFromSeeds());
+                return;
+            } catch (Exception e) {
+                lastFailure = e;
+                if (System.currentTimeMillis() >= deadline) {
+                    throw lastFailure;
+                }
+                Thread.sleep(500);
+            }
+        }
+    }
+
+    public void reconnect() throws Exception {
+        this.connection = resolveConnection(bootstrapMembershipFromSeeds());
+    }
+
+    /**
+     * Renews the current connection through the current membership stub. It
+     * retries three times with one second between attempts. If all attempts
+     * fail, it falls back to the configured seeds.
+     */
+    public void renewConnection() throws Exception {
+        Connection current = this.connection;
+        if (current == null) {
+            connect();
+            return;
+        }
+
+        Exception lastFailure = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            try {
+                ServerInfo server = current.membership().getServer();
+                if (server.id().equals(current.server().id())) {
+                    throw new RemoteException("membership selected the current server again");
+                }
+
+                IChatService chatService = lookupChatService(server);
+                this.connection = new Connection(current.membership(), server, chatService);
+                System.out.println("[client] renewed connection to " + server.id() + " at " + server.host() + ":"
+                        + server.registryPort());
+                return;
+            } catch (Exception e) {
+                lastFailure = e;
+                Thread.sleep(1000);
+            }
+        }
+
+        try {
+            reconnect();
+        } catch (Exception e) {
+            throw new IllegalStateException("could not renew or reconnect", lastFailure != null ? lastFailure : e);
+        }
+    }
+
+    public void put(DoubleHashedLocation location, EncryptedPayload payload)
+            throws RemoteException, DataSourceException {
+        try {
+            this.connection.chatService().put(location, payload);
+        } catch (RemoteException firstFailure) {
+            renewAfterFailure(firstFailure);
+            this.connection.chatService().put(location, payload);
+        }
+    }
+
+    public EncryptedPayload get(SingleHashedLocation location)
+            throws RemoteException, LocationEmptyException, DataSourceException {
+        try {
+            return this.connection.chatService().get(location);
+        } catch (RemoteException firstFailure) {
+            renewAfterFailure(firstFailure);
+            return this.connection.chatService().get(location);
+        }
     }
 
     public boolean verify()
             throws InterruptedException, NoSuchPaddingException, NoSuchAlgorithmException, InvalidKeyException {
-        if (!waitForServers(60_000)) {
-            System.out.println("CHAT FAIL no servers discovered");
-            return false;
-        }
-        return testServers();
+        return testServer();
     }
 
     public void auto()
             throws InterruptedException, NoSuchPaddingException, NoSuchAlgorithmException, InvalidKeyException {
         long intervalMs = Env.getInt("AUTO_INTERVAL_MS", 5_000);
         while (true) {
-            refreshServers();
-            testServers();
+            testServer();
             Thread.sleep(intervalMs);
         }
     }
 
-    private static IZookeeper connect(String host, int port) throws Exception {
-        long deadline = System.currentTimeMillis() + 30_000;
-
-        while (true) {
-            try {
-                Registry registry = LocateRegistry.getRegistry(host, port);
-                IZookeeper zooKeeper = (IZookeeper) registry.lookup("zookeeper");
-                System.out.println("[client] connected to ZooKeeper at " + host + ":" + port);
-                return zooKeeper;
-            } catch (Exception e) {
-                if (System.currentTimeMillis() >= deadline) throw e;
-                System.out.println("[client] waiting for ZooKeeper at " + host + ":" + port + ": " + e);
-                Thread.sleep(500);
-            }
+    private void renewAfterFailure(RemoteException firstFailure) throws RemoteException {
+        try {
+            renewConnection();
+        } catch (Exception renewalFailure) {
+            renewalFailure.addSuppressed(firstFailure);
+            throw new RemoteException("renew connection failed", renewalFailure);
         }
     }
 
-    private void refreshServers() {
-        try {
-            int count = zooKeeper.serverCount();
-            List<IChatService> all = zooKeeper.getServers();
+    private Connection resolveConnection(IMembership membership) throws Exception {
+        ServerInfo server = membership.getServer();
+        IChatService chatService = lookupChatService(server);
+        System.out.println(
+                "[client] connected to " + server.id() + " at " + server.host() + ":" + server.registryPort());
+        return new Connection(membership, server, chatService);
+    }
 
-            if (count > servers.size()) {
-                System.out.println("[client] ZooKeeper reports " + count + " server slot(s)");
+    private IMembership bootstrapMembershipFromSeeds() throws Exception {
+        List<InetSocketAddress> shuffled = new ArrayList<>(this.seeds);
+        Collections.shuffle(shuffled, this.random);
+
+        Exception lastFailure = null;
+        for (InetSocketAddress seed : shuffled) {
+            try {
+                Registry registry = LocateRegistry.getRegistry(seed.getHostString(), seed.getPort());
+                return (IMembership) registry.lookup("membership");
+            } catch (Exception e) {
+                lastFailure = e;
             }
+        }
 
-            // server was added/started
-            while (servers.size() < all.size()) servers.add(null);
-            // server was removed/crashed
-            while (servers.size() > all.size()) servers.remove(servers.size() - 1);
+        throw new IllegalStateException("no reachable membership seed", lastFailure);
+    }
 
-            for (int i = 0; i < all.size(); i++) {
-                IChatService stub = all.get(i);
-                IChatService cached = servers.get(i);
+    private static IChatService lookupChatService(ServerInfo server) throws Exception {
+        Registry registry = LocateRegistry.getRegistry(server.host(), server.registryPort());
+        return (IChatService) registry.lookup("chatservice");
+    }
 
-                if (stub == null) {
-                    if (cached != null) {
-                        servers.set(i, null);
-                        System.out.println("[client] server index=" + i + " disappeared");
-                    }
-                } else if (!stub.equals(cached)) {
-                    servers.set(i, stub);
-                    System.out.println("[client] discovered server index=" + i + " stub=" + stub);
+    private static List<InetSocketAddress> parseSeeds() {
+        int defaultPort = Env.getInt("SERVER_PORT", 1099);
+        String configured = Env.get("CLIENT_SEEDS", "");
+        List<InetSocketAddress> result = new ArrayList<>();
+
+        if (configured.isBlank()) {
+            result.add(new InetSocketAddress(Env.get("SERVER_HOST", "127.0.0.1"), defaultPort));
+            return result;
+        }
+
+        for (String raw : configured.split(",")) {
+            String entry = raw.trim();
+            if (entry.isEmpty()) continue;
+
+            String host = entry;
+            int port = defaultPort;
+            int separator = entry.lastIndexOf(':');
+            if (separator > 0) {
+                host = entry.substring(0, separator).trim();
+                String portText = entry.substring(separator + 1).trim();
+                try {
+                    port = Integer.parseInt(portText);
+                } catch (NumberFormatException e) {
+                    System.out.println("[client] ignoring malformed seed '" + entry + "'");
+                    continue;
                 }
             }
-        } catch (RemoteException e) {
-            System.out.println("[client] discovery failed: " + e);
-        }
-    }
 
-    private boolean waitForServers(long timeoutMs) throws InterruptedException {
-        long deadline = System.currentTimeMillis() + timeoutMs;
+            if (host.startsWith("[") && host.endsWith("]")) {
+                host = host.substring(1, host.length() - 1);
+            }
+            if (host.isEmpty() || port < 1 || port > 65535) {
+                System.out.println("[client] ignoring malformed seed '" + entry + "'");
+                continue;
+            }
 
-        while (System.currentTimeMillis() < deadline) {
-            refreshServers();
-            if (hasAnyServer()) return true;
-            Thread.sleep(500);
+            result.add(new InetSocketAddress(host, port));
         }
 
-        return hasAnyServer();
-    }
-
-    private boolean hasAnyServer() {
-        for (IChatService server : servers) {
-            if (server != null) return true;
+        if (result.isEmpty()) {
+            result.add(new InetSocketAddress(Env.get("SERVER_HOST", "127.0.0.1"), defaultPort));
         }
-        return false;
+        return result;
     }
 
-    private boolean testServers() throws NoSuchAlgorithmException {
-        boolean tested = false;
-        boolean allOk = true;
+    private boolean testServer() {
+        String token = "token-" + UUID.randomUUID();
 
-        KeyGenerator keyGen = KeyGenerator.getInstance("AES");
-        keyGen.init(256);
-        SecretKey aesKey = keyGen.generateKey();
-
-        for (int serverIdx = 0; serverIdx < servers.size(); serverIdx++) {
-            IChatService server = servers.get(serverIdx);
-            if (server == null) continue;
-
-            tested = true;
-
-            String token = "token-" + UUID.randomUUID();
+        try {
+            KeyGenerator keyGen = KeyGenerator.getInstance("AES");
+            keyGen.init(256);
+            SecretKey aesKey = keyGen.generateKey();
 
             EncryptionCodec<Message> codec = Message.getCodec(aesKey, random);
             Location prevLoc = Location.random(random);
             Location nextLoc = Location.random(random);
             Message send = Message.fromString(token, nextLoc);
 
-            try {
-                server.put(prevLoc.toDoubleHashedLocation(), codec.encrypt(send));
+            put(prevLoc.toDoubleHashedLocation(), codec.encrypt(send));
 
-                EncryptedPayload receivedPayload = server.get(prevLoc.toSingleHashedLocation());
-                Message received = codec.decrypt(receivedPayload);
+            EncryptedPayload receivedPayload = get(prevLoc.toSingleHashedLocation());
+            Message received = codec.decrypt(receivedPayload);
 
-                String status = "OK";
-                if (!received.equals(send)) {
-                    status = "FAIL";
-                }
-                System.out.println("CHAT " + status + " serverIdx=" + serverIdx
-                        + " index=" + prevLoc.toDoubleHashedLocation().asUnsigned()
-                        + " value=" + received.getMessage());
-
-            } catch (Exception e) {
-                System.out.println("CHAT FAIL serverIdx=" + serverIdx + " server=" + serverIdx + " error=" + e);
-                allOk = false;
-            }
-        }
-
-        if (!tested) {
-            System.out.println("CHAT FAIL no registered servers");
+            String status = received.equals(send) ? "OK" : "FAIL";
+            System.out.println("CHAT " + status
+                    + " server=" + this.connection.server().id()
+                    + " index=" + prevLoc.toDoubleHashedLocation().asUnsigned()
+                    + " value=" + received.getMessage());
+            return received.equals(send);
+        } catch (Exception e) {
+            System.out.println("CHAT FAIL server="
+                    + (this.connection == null
+                            ? "none"
+                            : this.connection.server().id())
+                    + " error=" + e);
             return false;
         }
-
-        return allOk;
     }
 }
