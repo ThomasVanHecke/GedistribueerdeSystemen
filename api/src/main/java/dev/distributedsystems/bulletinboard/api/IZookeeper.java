@@ -9,16 +9,16 @@ import java.util.List;
  */
 public interface IZookeeper extends Remote {
 
-  /**
-   * Registers a server stub and returns the index assigned to it.
-   *
-   * @return the assigned server index, or -1 if the subscription failed
-   */
-  public int subscribe(IChatService stub) throws RemoteException;
+    /**
+     * Registers a server stub and returns the index assigned to it.
+     *
+     * @return the assigned server index, or -1 if the subscription failed
+     */
+    public int subscribe(IChatService stub) throws RemoteException;
 
-  public boolean unsubscribe(int idx) throws RemoteException;
+    public boolean unsubscribe(int idx) throws RemoteException;
 
-  public int serverCount() throws RemoteException;
+    public int serverCount() throws RemoteException;
 
-  public List<IChatService> getServers() throws RemoteException;
+    public List<IChatService> getServers() throws RemoteException;
 }
