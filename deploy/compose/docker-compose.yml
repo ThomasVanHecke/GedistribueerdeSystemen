@@ -1,20 +1,51 @@
-# Local demo: one chat server container, client run from the host.
-#
-# The current server exports its RMI object on an *ephemeral* port (it does not
-# pin the port), so we use host networking to make that port reachable from the
-# host. On Linux:
-#
-#   docker compose -f deploy/compose/docker-compose.yml up --build
-#   ./gradlew :client:run
-#
-# The client connects to localhost:1099 (hardcoded in client App).
+# Local demo: one zookeeper, one server, one client.
 services:
+  zookeeper:
+    build:
+      # root of project
+      context: ../..
+      dockerfile: deploy/docker/zookeeper.Dockerfile
+    networks:
+      - bulletinboard
+    environment:
+      ZOOKEEPER_PORT: 1099
+      ZOOKEEPER_EXPORT_PORT: 1100
+    env_file:
+      - path: ../../.env
+        required: false
+
   server:
     build:
+      # root of project
       context: ../..
       dockerfile: deploy/docker/server.Dockerfile
-    image: bulletinboard-server:local
-    network_mode: host
+    networks:
+      - bulletinboard
+    depends_on:
+      - zookeeper
+    # environment attribute has precedence over env_file
     environment:
-      JAVA_TOOL_OPTIONS: "-Djava.rmi.server.hostname=localhost"
-    command: ["1099"]
+      ZOOKEEPER_HOST: "zookeeper"
+    env_file:
+      - path: ../../.env
+        required: false
+  client:
+    build:
+      # root of project
+      context: ../..
+      dockerfile: deploy/docker/client.Dockerfile
+    networks:
+      - bulletinboard
+    depends_on:
+      - zookeeper
+      - server
+    # environment attribute has precedence over env_file
+    environment:
+      ZOOKEEPER_HOST: "zookeeper"
+      MODE: "auto"
+    env_file:
+      - path: ../../.env
+        required: false
+
+networks:
+  bulletinboard:
