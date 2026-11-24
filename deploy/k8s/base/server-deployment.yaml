@@ -20,21 +20,37 @@ spec:
         - name: chatserver
           image: ghcr.io/OWNER/bulletinboard-server:latest
           imagePullPolicy: IfNotPresent
-          # App already accepts the registry port as its first argument.
-          args: ["1099"]
           ports:
             - name: registry
               containerPort: 1099
+              protocol: TCP
+            - name: chat-stub
+              containerPort: 1100
+              protocol: TCP
+            - name: peer-registry
+              containerPort: 1199
+              protocol: TCP
+            - name: gossip
+              containerPort: 5001
+              protocol: UDP
           env:
-            # Advertise the pod IP in RMI stubs so clients can reach the
-            # remote object directly (the current code exports on an
-            # ephemeral port, so only the registry port is in the Service).
-            - name: POD_IP
+            # The pod IP is the address peers must use to reach this server's
+            # RMI registry and exported ChatService stub.
+            - name: SERVER_HOST
               valueFrom:
                 fieldRef:
                   fieldPath: status.podIP
-            - name: JAVA_TOOL_OPTIONS
-              value: "-Djava.rmi.server.hostname=$(POD_IP)"
+            # Resolve the headless Service to all server pod IPs.
+            - name: SERVER_SEED_SERVICE
+              value: "chatserver-headless"
+            - name: SERVER_SEED_SERVICE_PORT
+              value: "5001"
+            - name: SERVER_GOSSIP_PORT
+              value: "5001"
+            - name: SERVER_REGISTRY_PORT
+              value: "1099"
+            - name: SERVER_CHATSERVICE_STUB_PORT
+              value: "1100"
           readinessProbe:
             tcpSocket:
               port: 1099

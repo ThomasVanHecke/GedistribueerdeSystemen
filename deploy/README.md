@@ -9,7 +9,7 @@ changing the pipeline.
 .gitea/workflows/ci-cd.yml     Gitea Actions: build -> minikube deploy
 .github/workflows/ci-cd.yml     GitHub Actions: build -> GHCR -> deploy
 deploy/docker/                  Multi-stage Dockerfiles (server, client)
-deploy/compose/                 Local docker-compose (server container)
+deploy/compose/                 Local docker-compose (three P2P servers)
 deploy/k8s/base/                Namespace, server Deployment/Service/HPA, client Job
 deploy/k8s/overlays/            dev / prod / minikube overlays (Kustomize)
 deploy/k8s/postgres/            Optional PostgreSQL cluster (for the future rework)
@@ -28,23 +28,41 @@ cd Project
 
 ## 2. Run locally (manual demo)
 
-Fastest path:
+Run three servers on one host. `SERVER_INDEX` shifts the gossip, RMI registry
+and exported-stub ports so the processes do not collide:
 
 ```bash
 cd Project
-./gradlew :server:run          # terminal 1
-./gradlew :client:run          # terminal 2
+SERVER_INDEX=0 ./gradlew :server:run   # gossip 5001, registry 1099, stub 1100, internal 1199
+SERVER_INDEX=1 ./gradlew :server:run   # gossip 5002, registry 1109, stub 1110, internal 1209
+SERVER_INDEX=2 ./gradlew :server:run   # gossip 5003, registry 1119, stub 1120, internal 1219
 ```
 
-Or run the server in a container and the client from the host (Linux; the
-server uses host networking because the current code exports on an ephemeral
-RMI port):
+The default gossip seed is `127.0.0.1:5001`; the extra servers retry it until
+it is available.
+
+With the three servers running, start the client against all registry seeds:
+
+```bash
+CLIENT_SEEDS=127.0.0.1:1099,127.0.0.1:1109,127.0.0.1:1119 ./gradlew :client:run
+```
+
+Or start the scaled server service and client in containers:
 
 ```bash
 cd Project
-docker compose -f deploy/compose/docker-compose.yml up --build   # terminal 1
-./gradlew :client:run                                            # terminal 2
+docker compose -f deploy/compose/docker-compose.yml up --build
 ```
+
+The default scale is three servers. Change it with `SERVER_REPLICAS`:
+
+```bash
+SERVER_REPLICAS=5 docker compose -f deploy/compose/docker-compose.yml up --build
+```
+
+All server replicas share the Compose service name `server`. That name is used
+for `SERVER_SEED_SERVICE` and for the client's `CLIENT_SEEDS`, so no individual
+`server1`, `server2`, etc. names are required.
 
 ## 3. Build container images
 
@@ -73,6 +91,10 @@ From your machine, with the kubeconfig in place:
 kubectl apply -k deploy/k8s/overlays/dev
 kubectl -n bulletinboard get pods,hpa -w
 ```
+
+Server discovery uses the `chatserver-headless` Service. Pods resolve it
+through `SERVER_SEED_SERVICE`, while `SERVER_HOST` is set to `status.podIP` so
+RMI stubs advertise a directly reachable address.
 
 Optional PostgreSQL store (not used by the current server):
 
@@ -161,7 +183,7 @@ Configure these in the GitHub repository:
 
 ## 7. Driving load and watching scale-out
 
-The `chatclient-load` Job runs scripted client sessions. Increase load by
+The `chatclient-load` Job runs client verification sessions. Increase load by
 raising `parallelism`/`completions` in `deploy/k8s/base/client-load-job.yaml`:
 
 ```bash
@@ -172,17 +194,19 @@ kubectl -n bulletinboard logs job/chatclient-load
 
 The HPA scales `chatserver` between 1 and 10 replicas at 70% CPU.
 
-> Note: the current server keeps clients/groups in memory, so each replica is
-> an isolated chat room. The HPA and load Job demonstrate the deployment and
-> scaling mechanics; a single shared chat requires the stateless, DB-backed
-> rework (see the project plan).
+> Note: mailbox data is local to each server and is not replicated yet. The
+> HPA and load Job demonstrate the deployment and scaling mechanics; durable
+> partitions require replication across servers.
 
 ## 8. Known limitations of the current (outdated) code
 
-- The client hardcodes `localhost:1099`; the load Job uses an `rmi-proxy`
-  sidecar to bridge it to the Service. Remove the sidecar once the client
-  reads its address from config.
-- The server exports its RMI object on an ephemeral port. Stubs advertise the
-  pod IP (`java.rmi.server.hostname=$(POD_IP)`), so in-cluster clients reach
-  it directly; only the registry port (1099) is in the Service.
-- Server state is in memory; replicas do not share it.
+- The client bootstraps membership through `CLIENT_SEEDS`, receives one random
+  server, and calls only `put`/`get` on it.
+- The server exports its RMI object on a fixed port (1100 by default). Stubs
+  advertise `SERVER_HOST` (`status.podIP` in Kubernetes), so in-cluster clients
+  reach it directly; only the registry port (1099) is in the normal Service.
+- Server-to-server forwarding uses `chatstorage` on the internal registry at
+  `public registry port + 100`. That registry is not advertised to clients.
+- Kubernetes server discovery uses the `chatserver-headless` Service. Its DNS
+  addresses are resolved through `SERVER_SEED_SERVICE`.
+- Mailbox data is local SQLite and is not replicated between servers.
