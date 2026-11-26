@@ -1,5 +1,8 @@
 package dev.distributedsystems.bulletinboard.client;
 
+import dev.distributedsystems.bulletinboard.api.Decodable;
+import dev.distributedsystems.bulletinboard.api.DecodeException;
+import dev.distributedsystems.bulletinboard.api.EncodeException;
 import dev.distributedsystems.bulletinboard.api.EncryptedPayload;
 import java.nio.ByteBuffer;
 import java.security.GeneralSecurityException;

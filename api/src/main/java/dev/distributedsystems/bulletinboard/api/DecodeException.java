@@ -1,4 +1,4 @@
-package dev.distributedsystems.bulletinboard.client;
+package dev.distributedsystems.bulletinboard.api;
 
 public class DecodeException extends RuntimeException {
     public DecodeException(String message) {

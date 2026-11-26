@@ -1,5 +1,8 @@
 package dev.distributedsystems.bulletinboard.client;
 
+import dev.distributedsystems.bulletinboard.api.DecodeException;
+import dev.distributedsystems.bulletinboard.api.EncodeException;
+
 import java.nio.ByteBuffer;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;

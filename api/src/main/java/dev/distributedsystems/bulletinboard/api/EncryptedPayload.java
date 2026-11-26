@@ -8,4 +8,8 @@ public record EncryptedPayload(byte[] payload) implements Serializable {
     public byte[] payload() {
         return payload.clone();
     }
+
+    public int length() {
+        return payload.length;
+    }
 }

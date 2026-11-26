@@ -1,7 +1,7 @@
 package dev.distributedsystems.bulletinboard.client;
 
-import dev.distributedsystems.bulletinboard.api.DoubleHashedLocation;
-import dev.distributedsystems.bulletinboard.api.SingleHashedLocation;
+import dev.distributedsystems.bulletinboard.api.*;
+
 import java.nio.ByteBuffer;
 import java.security.SecureRandom;
 import java.util.Arrays;
