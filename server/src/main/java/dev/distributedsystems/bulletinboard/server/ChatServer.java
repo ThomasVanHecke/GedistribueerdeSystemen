@@ -273,7 +273,9 @@ public class ChatServer implements PeerDirectory {
 
         Runtime.getRuntime().addShutdownHook(new Thread(this::stop, "chatserver-shutdown"));
 
-        mailbox = new Mailbox(Env.get("MAILBOX_DB", "mailbox-" + this.gossiper.getId() + ".db"));
+        // Windows can't handle the ":" in the file name so replacing it with an "_" in the path.
+        String safeId = this.gossiper.getId().replace(":", "_");
+        mailbox = new Mailbox(Env.get("MAILBOX_DB", "mailbox-" + safeId + ".db"));
         this.service.setMailbox(mailbox);
         this.gossiper.start();
     }

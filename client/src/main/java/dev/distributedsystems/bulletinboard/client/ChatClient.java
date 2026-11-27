@@ -16,10 +16,7 @@ import java.rmi.registry.Registry;
 import java.security.InvalidKeyException;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
-import java.util.UUID;
+import java.util.*;
 import javax.crypto.KeyGenerator;
 import javax.crypto.NoSuchPaddingException;
 import javax.crypto.SecretKey;
@@ -36,6 +33,9 @@ public class ChatClient {
     private final List<InetSocketAddress> seeds;
     private final SecureRandom random = new SecureRandom();
     private volatile Connection connection;
+    KeyGenerator keyGen = KeyGenerator.getInstance("AES");
+    SecretKey aesKey = keyGen.generateKey();
+    EncryptionCodec<Message> codec = Message.getCodec(aesKey, random);
 
     public ChatClient() throws Exception {
         this.seeds = parseSeeds();
@@ -135,6 +135,23 @@ public class ChatClient {
             Thread.sleep(intervalMs);
         }
     }
+    public void manual() {
+        Scanner scanner = new Scanner(System.in);
+
+        while (true) {
+            System.out.print("je bericht > ");
+            String message = scanner.nextLine();
+
+            switch (message){
+                case "/bye" -> System.exit(0);
+                default -> {
+                 Location prevLoc = sendMessage(message);
+                 receiveMessage(prevLoc);
+                }
+            }
+        }
+    }
+
 
     private void renewAfterFailure(RemoteException firstFailure) throws RemoteException {
         try {
@@ -220,15 +237,61 @@ public class ChatClient {
         return result;
     }
 
+    private Location sendMessage(String message) {
+        try {
+            keyGen.init(256);
+
+            Location prevLoc = Location.random(random);
+            Location nextLoc = Location.random(random);
+            Message send = Message.fromString(message, nextLoc);
+
+            put(prevLoc.toDoubleHashedLocation(), codec.encrypt(send));
+
+            System.out.println("CHAT put at"
+                    + " server=" + this.connection.server().id()
+                    + " index=" + prevLoc.toDoubleHashedLocation().asUnsigned()
+                    + " value=" + send.getMessage());
+            return prevLoc;
+        } catch (Exception e) {
+            System.out.println("CHAT FAIL server="
+                    + (this.connection == null
+                    ? "none"
+                    : this.connection.server().id())
+                    + " error=" + e);
+        }
+        return null;
+    }
+
+    private void receiveMessage(Location prevLoc){
+        try {
+            keyGen.init(256);
+
+            EncryptedPayload receivedPayload = get(prevLoc.toSingleHashedLocation());
+            Message received = codec.decrypt(receivedPayload);
+            Location nextLoc = codec.decrypt(receivedPayload).getNextLocation();
+
+            System.out.println("CHAT " + "OK"
+                    + " server=" + this.connection.server().id()
+                    + " index=" + prevLoc.toDoubleHashedLocation().asUnsigned()
+                    + " value=" + received.getMessage());
+        } catch (Exception e) {
+            System.out.println("CHAT FAIL server="
+                    + (this.connection == null
+                    ? "none"
+                    : this.connection.server().id())
+                    + " error=" + e);
+        }
+    }
+
     private boolean testServer() {
         String token = "token-" + UUID.randomUUID();
 
         try {
-            KeyGenerator keyGen = KeyGenerator.getInstance("AES");
-            keyGen.init(256);
-            SecretKey aesKey = keyGen.generateKey();
-
-            EncryptionCodec<Message> codec = Message.getCodec(aesKey, random);
+//            KeyGenerator keyGen = KeyGenerator.getInstance("AES");
+//            keyGen.init(256);
+//            SecretKey aesKey = keyGen.generateKey();
+//
+//            EncryptionCodec<Message> codec = Message.getCodec(aesKey, random);
             Location prevLoc = Location.random(random);
             Location nextLoc = Location.random(random);
             Message send = Message.fromString(token, nextLoc);
