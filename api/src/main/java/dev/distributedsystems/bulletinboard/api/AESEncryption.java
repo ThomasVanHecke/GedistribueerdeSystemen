@@ -1,6 +1,5 @@
-package dev.distributedsystems.bulletinboard.client;
+package dev.distributedsystems.bulletinboard.api;
 
-import dev.distributedsystems.bulletinboard.api.EncryptedPayload;
 import java.nio.ByteBuffer;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;

@@ -1,4 +1,4 @@
-package dev.distributedsystems.bulletinboard.client;
+package dev.distributedsystems.bulletinboard.api;
 
 public class EncodeException extends RuntimeException {
     public EncodeException(String message) {

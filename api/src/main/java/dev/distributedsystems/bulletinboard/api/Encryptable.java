@@ -1,3 +1,3 @@
-package dev.distributedsystems.bulletinboard.client;
+package dev.distributedsystems.bulletinboard.api;
 
 public sealed interface Encryptable<T> extends Encodable<T> permits Message {}

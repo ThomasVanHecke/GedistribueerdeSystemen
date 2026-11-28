@@ -52,6 +52,37 @@ CLIENT_SEEDS=127.0.0.1:1099,127.0.0.1:1109,127.0.0.1:1119 ./gradlew :client:run
 The client picks one random available server for its connection and calls only
 `put`/`get` on that server.
 
+## Chat between two clients
+
+Two client processes can chat when they share the same `CHAT_KEY` and
+`LOCATION`. Both are pre-filled in the git-ignored `.env`, so start the server
+and then two clients in separate terminals, each with a different role:
+
+```powershell
+.\gradlew.bat :server:run
+```
+
+```powershell
+# terminal 1 (role A)
+.\gradlew.bat :client:run
+```
+
+```powershell
+# terminal 2 (role B)
+$env:CLIENT_ROLE='B'; .\gradlew.bat :client:run
+```
+
+Both clients derive their own message chain from the shared `LOCATION` seed:
+role A writes on chain A and follows chain B, role B does the opposite. Every
+message embeds the sender's next write location, so the follower always knows
+where the next message will appear. The client polls the peer's chain every
+`POLL_INTERVAL_MS`.
+
+Manual-mode commands: `/send <text>` posts a message, `/receive` polls once,
+`/location <hex>` restarts the chat at another initial location, `/bye` exits.
+When `CHAT_KEY` or `LOCATION` is unset, the client generates a random value
+and prints it so it can be copied to the other client.
+
 ## Docker Compose
 
 Start the default three server replicas and the client:
@@ -118,7 +149,11 @@ variables. System properties take precedence over environment variables.
 | `SERVER_PORT` | `1099` | Client fallback seed registry port |
 | `CONNECT_TIMEOUT_MS` | `30000` | How long the client retries seeds during initial connect |
 | `AUTO_INTERVAL_MS` | `5000` | Client auto-mode test interval |
-| `MODE` | `verify` | Client mode: `verify` or `auto` |
+| `CHAT_KEY` | generated and printed | Shared AES-256 key (hex); every client must use the same value |
+| `LOCATION` | generated and printed | Initial chat location seed (hex); every client must use the same value |
+| `CLIENT_ROLE` | `A` | Which chain this client writes on: `A` or `B` |
+| `POLL_INTERVAL_MS` | `1000` | Client chat poll interval |
+| `MODE` | `verify` | Client mode: `verify`, `auto` or `manual` |
 
 The internal peer registry port is always `SERVER_REGISTRY_PORT + 100` and is
 not advertised to clients.

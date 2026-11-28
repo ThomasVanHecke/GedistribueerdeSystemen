@@ -1,4 +1,4 @@
-package dev.distributedsystems.bulletinboard.client;
+package dev.distributedsystems.bulletinboard.api;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.Charset;

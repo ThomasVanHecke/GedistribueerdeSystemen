@@ -3,23 +3,26 @@ package dev.distributedsystems.bulletinboard.client;
 import dev.distributedsystems.bulletinboard.api.DataSourceException;
 import dev.distributedsystems.bulletinboard.api.DoubleHashedLocation;
 import dev.distributedsystems.bulletinboard.api.EncryptedPayload;
+import dev.distributedsystems.bulletinboard.api.EncryptionCodec;
 import dev.distributedsystems.bulletinboard.api.Env;
 import dev.distributedsystems.bulletinboard.api.IChatService;
 import dev.distributedsystems.bulletinboard.api.IMembership;
+import dev.distributedsystems.bulletinboard.api.Location;
 import dev.distributedsystems.bulletinboard.api.LocationEmptyException;
+import dev.distributedsystems.bulletinboard.api.Message;
 import dev.distributedsystems.bulletinboard.api.ServerInfo;
 import dev.distributedsystems.bulletinboard.api.SingleHashedLocation;
 import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.rmi.RemoteException;
 import java.rmi.registry.LocateRegistry;
 import java.rmi.registry.Registry;
 import java.security.InvalidKeyException;
+import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.*;
-import javax.crypto.KeyGenerator;
 import javax.crypto.NoSuchPaddingException;
-import javax.crypto.SecretKey;
 
 /**
  * Chat client. It bootstraps a membership stub from configured seeds, asks the
@@ -33,9 +36,9 @@ public class ChatClient {
     private final List<InetSocketAddress> seeds;
     private final SecureRandom random = new SecureRandom();
     private volatile Connection connection;
-    KeyGenerator keyGen = KeyGenerator.getInstance("AES");
-    SecretKey aesKey = keyGen.generateKey();
-    EncryptionCodec<Message> codec = Message.getCodec(aesKey, random);
+    private final EncryptionCodec<Message> codec = Env.getCodec();
+    private volatile Location writeSeed;
+    private volatile Location readSeed;
 
     public ChatClient() throws Exception {
         this.seeds = parseSeeds();
@@ -135,23 +138,135 @@ public class ChatClient {
             Thread.sleep(intervalMs);
         }
     }
-    public void manual() {
-        Scanner scanner = new Scanner(System.in);
 
+    public void manual() {
+        String role = Env.get("CLIENT_ROLE", "A");
+        startChat(role, initialLocation());
+        startChatPoller();
+
+        Scanner scanner = new Scanner(System.in);
         while (true) {
             System.out.print("je bericht > ");
-            String message = scanner.nextLine();
+            String chatInput = scanner.nextLine().trim();
 
-            switch (message){
+            String[] parts = chatInput.split(" ", 2);
+            String command = parts[0];
+            String message = (parts.length > 1) ? parts[1] : "";
+            switch (command) {
                 case "/bye" -> System.exit(0);
+                case "/send" -> sendChatMessage(message);
+                case "/receive" -> pollChat();
+                case "/location" -> {
+                    Location chosen = parseLocation(message);
+                    if (chosen != null) startChat(role, chosen);
+                }
                 default -> {
-                 Location prevLoc = sendMessage(message);
-                 receiveMessage(prevLoc);
+                    System.out.println("fail");
                 }
             }
         }
     }
 
+    /**
+     * Starts a chat at the given initial location. Role A writes on the chain
+     * derived from the location tag "A" and follows the chain derived from
+     * tag "B"; role B does the opposite. Every message embeds the sender's
+     * next write location, so the follower always knows where the next
+     * message will appear.
+     */
+    public void startChat(String role, Location base) {
+        this.writeSeed = chainStart(base, role);
+        this.readSeed = chainStart(base, otherRole(role));
+        System.out.println("[chat] role=" + role + " writeSeed=" + writeSeed.toHex() + " readSeed=" + readSeed.toHex());
+    }
+
+    private static String otherRole(String role) {
+        return "A".equalsIgnoreCase(role) ? "B" : "A";
+    }
+
+    private static Location chainStart(Location base, String role) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            digest.update(role.getBytes(StandardCharsets.UTF_8));
+            return new Location(digest.digest(base.seed()));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is not available", e);
+        }
+    }
+
+    private Location initialLocation() {
+        String configured = Env.get("LOCATION", "");
+        if (!configured.isBlank()) {
+            try {
+                return Location.fromHex(configured);
+            } catch (IllegalArgumentException e) {
+                System.out.println("[chat] invalid LOCATION (expected 64 hex chars), generating a random one");
+            }
+        }
+
+        Location base = Location.random(random);
+        System.out.println("[chat] no LOCATION configured; generated LOCATION=" + base.toHex()
+                + " (set LOCATION to this value in every client to join the same chat)");
+        return base;
+    }
+
+    private Location parseLocation(String hex) {
+        try {
+            return Location.fromHex(hex);
+        } catch (IllegalArgumentException e) {
+            System.out.println("[chat] invalid location (expected 64 hex chars): " + hex);
+            return null;
+        }
+    }
+
+    public void sendChatMessage(String text) {
+        try {
+            Location next = Location.random(random);
+            Message send = Message.fromString(text, next);
+            put(writeSeed.toDoubleHashedLocation(), codec.encrypt(send));
+            writeSeed = next;
+            System.out.println("[chat] sent: " + text);
+        } catch (Exception e) {
+            System.out.println("[chat] send failed: " + e);
+        }
+    }
+
+    /**
+     * Polls the peer's chain once. Returns true when a new message was read.
+     */
+    public boolean pollChat() {
+        Location current = readSeed;
+        try {
+            EncryptedPayload receivedPayload = get(current.toSingleHashedLocation());
+            Message received = codec.decrypt(receivedPayload);
+            readSeed = received.getNextLocation();
+            System.out.println("[chat] peer: " + received.getMessage());
+            return true;
+        } catch (LocationEmptyException e) {
+            return false;
+        } catch (Exception e) {
+            System.out.println("[chat] receive failed: " + e);
+            return false;
+        }
+    }
+
+    public void startChatPoller() {
+        long intervalMs = Env.getInt("POLL_INTERVAL_MS", 1_000);
+        Thread poller = new Thread(
+                () -> {
+                    while (true) {
+                        pollChat();
+                        try {
+                            Thread.sleep(intervalMs);
+                        } catch (InterruptedException e) {
+                            return;
+                        }
+                    }
+                },
+                "chat-poller");
+        poller.setDaemon(true);
+        poller.start();
+    }
 
     private void renewAfterFailure(RemoteException firstFailure) throws RemoteException {
         try {
@@ -237,61 +352,15 @@ public class ChatClient {
         return result;
     }
 
-    private Location sendMessage(String message) {
-        try {
-            keyGen.init(256);
-
-            Location prevLoc = Location.random(random);
-            Location nextLoc = Location.random(random);
-            Message send = Message.fromString(message, nextLoc);
-
-            put(prevLoc.toDoubleHashedLocation(), codec.encrypt(send));
-
-            System.out.println("CHAT put at"
-                    + " server=" + this.connection.server().id()
-                    + " index=" + prevLoc.toDoubleHashedLocation().asUnsigned()
-                    + " value=" + send.getMessage());
-            return prevLoc;
-        } catch (Exception e) {
-            System.out.println("CHAT FAIL server="
-                    + (this.connection == null
-                    ? "none"
-                    : this.connection.server().id())
-                    + " error=" + e);
-        }
-        return null;
-    }
-
-    private void receiveMessage(Location prevLoc){
-        try {
-            keyGen.init(256);
-
-            EncryptedPayload receivedPayload = get(prevLoc.toSingleHashedLocation());
-            Message received = codec.decrypt(receivedPayload);
-            Location nextLoc = codec.decrypt(receivedPayload).getNextLocation();
-
-            System.out.println("CHAT " + "OK"
-                    + " server=" + this.connection.server().id()
-                    + " index=" + prevLoc.toDoubleHashedLocation().asUnsigned()
-                    + " value=" + received.getMessage());
-        } catch (Exception e) {
-            System.out.println("CHAT FAIL server="
-                    + (this.connection == null
-                    ? "none"
-                    : this.connection.server().id())
-                    + " error=" + e);
-        }
-    }
-
     private boolean testServer() {
         String token = "token-" + UUID.randomUUID();
 
         try {
-//            KeyGenerator keyGen = KeyGenerator.getInstance("AES");
-//            keyGen.init(256);
-//            SecretKey aesKey = keyGen.generateKey();
-//
-//            EncryptionCodec<Message> codec = Message.getCodec(aesKey, random);
+            //            KeyGenerator keyGen = KeyGenerator.getInstance("AES");
+            //            keyGen.init(256);
+            //            SecretKey aesKey = keyGen.generateKey();
+            //
+            //            EncryptionCodec<Message> codec = Message.getCodec(aesKey, random);
             Location prevLoc = Location.random(random);
             Location nextLoc = Location.random(random);
             Message send = Message.fromString(token, nextLoc);

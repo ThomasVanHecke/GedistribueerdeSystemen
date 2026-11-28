@@ -1,10 +1,9 @@
-package dev.distributedsystems.bulletinboard.client;
+package dev.distributedsystems.bulletinboard.api;
 
-import dev.distributedsystems.bulletinboard.api.DoubleHashedLocation;
-import dev.distributedsystems.bulletinboard.api.SingleHashedLocation;
 import java.nio.ByteBuffer;
 import java.security.SecureRandom;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.Objects;
 
 public record Location(byte[] seed) implements Encodable<Location> {
@@ -20,6 +19,19 @@ public record Location(byte[] seed) implements Encodable<Location> {
         byte[] bytes = new byte[SEED_BYTES];
         random.nextBytes(bytes);
         return new Location(bytes);
+    }
+
+    public static Location fromHex(String hex) {
+        return new Location(HexFormat.of().parseHex(hex));
+    }
+
+    public String toHex() {
+        return HexFormat.of().formatHex(seed);
+    }
+
+    @Override
+    public String toString() {
+        return toHex();
     }
 
     public SingleHashedLocation toSingleHashedLocation() {

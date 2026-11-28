@@ -1,6 +1,4 @@
-package dev.distributedsystems.bulletinboard.client;
-
-import dev.distributedsystems.bulletinboard.api.EncryptedPayload;
+package dev.distributedsystems.bulletinboard.api;
 
 public interface EncryptionCodec<T extends Encryptable<T>> {
     EncryptedPayload encrypt(T encryptable) throws EncodeException;
