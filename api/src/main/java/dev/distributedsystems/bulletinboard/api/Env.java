@@ -4,15 +4,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
-import javax.crypto.KeyGenerator;
-import javax.crypto.SecretKey;
-import javax.crypto.spec.SecretKeySpec;
 
 /**
  * Minimal environment loader.
@@ -25,62 +19,8 @@ import javax.crypto.spec.SecretKeySpec;
  */
 public final class Env {
     private static final Map<String, String> FILE_VALUES = load();
-    private static final SecureRandom random = new SecureRandom();
-    private static final KeyGenerator key;
-    private static final EncryptionCodec<Message> codec;
-
-    static {
-        try {
-            key = generateKey();
-            codec = generateCodec();
-        } catch (NoSuchAlgorithmException e) {
-            throw new RuntimeException(e);
-        }
-    }
 
     private Env() {}
-
-    private static KeyGenerator generateKey() throws NoSuchAlgorithmException {
-        return KeyGenerator.getInstance("AES");
-    }
-
-    private static EncryptionCodec<Message> generateCodec() {
-        SecretKey aesKey = resolveChatKey();
-        return Message.getCodec(aesKey, random);
-    }
-
-    /**
-     * CHAT_KEY is a shared AES-256 key encoded as 64 hex characters. When it
-     * is set (same value in every client), all clients can decrypt each
-     * other's messages. When it is missing, a random key is generated for this
-     * process and printed so it can be copied to the other clients.
-     */
-    private static SecretKey resolveChatKey() {
-        String configured = get("CHAT_KEY", "");
-        if (!configured.isBlank()) {
-            try {
-                byte[] bytes = HexFormat.of().parseHex(configured);
-                return new SecretKeySpec(bytes, "AES");
-            } catch (IllegalArgumentException e) {
-                System.err.println("[env] invalid CHAT_KEY (expected 64 hex chars), generating a random key");
-            }
-        }
-
-        key.init(256);
-        SecretKey generated = key.generateKey();
-        System.out.println("[env] no shared key configured; generated CHAT_KEY="
-                + HexFormat.of().formatHex(generated.getEncoded())
-                + " (set CHAT_KEY to this value in every client to chat)");
-        return generated;
-    }
-
-    public static EncryptionCodec<Message> getCodec() {
-        return codec;
-    }
-
-    public static KeyGenerator getKey() {
-        return key;
-    }
 
     public static String get(String key, String def) {
         String property = System.getProperty(key);

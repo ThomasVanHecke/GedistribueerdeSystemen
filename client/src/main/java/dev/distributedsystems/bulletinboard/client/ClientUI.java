@@ -1,15 +1,15 @@
-//package dev.distributedsystems.bulletinboard.client;
+// package dev.distributedsystems.bulletinboard.client;
 //
-//import dev.distributedsystems.bulletinboard.api.IChatService;
+// import dev.distributedsystems.bulletinboard.api.IChatService;
 //
-//import javax.swing.*;
-//import java.awt.*;
-//import java.io.IOException;
-//import java.rmi.NotBoundException;
-//import java.rmi.RemoteException;
-//import java.rmi.UnknownHostException;
+// import javax.swing.*;
+// import java.awt.*;
+// import java.io.IOException;
+// import java.rmi.NotBoundException;
+// import java.rmi.RemoteException;
+// import java.rmi.UnknownHostException;
 //
-//public class ClientUI{
+// public class ClientUI{
 //
 //    private String host;
 //    private int port;
@@ -22,7 +22,8 @@
 //    private ChatClient client;
 //    private String group;
 //
-//    public ClientUI(String name, String host, int port) throws RemoteException, NotBoundException, UnknownHostException {
+//    public ClientUI(String name, String host, int port) throws RemoteException, NotBoundException,
+// UnknownHostException {
 //        SwingUtilities.invokeLater(() -> {
 //            try {
 //                InitializeUI(name, host, port);
@@ -134,4 +135,4 @@
 //        });
 //        return connectButton;
 //    }
-//}
+// }

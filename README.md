@@ -54,55 +54,80 @@ The client picks one random available server for its connection and calls only
 
 ## Chat between two clients
 
-Two client processes can chat when they share the same `CHAT_KEY` and
-`LOCATION`. Both are pre-filled in the git-ignored `.env`, so start the server
-and then two clients in separate terminals, each with a different role:
+Chat is contact-based: every contact has its own AES key and its own pair of
+mailbox seeds. Copy `.env.example` to `.env` first; the file already contains
+two dev-only profiles, `A` (alice) and `B` (bob), that are hardcoded to talk to
+each other.
 
-```powershell
-.\gradlew.bat :server:run
+```sh
+cp .env.example .env
 ```
 
-```powershell
-# terminal 1 (role A)
-.\gradlew.bat :client:run
+Start the server, then one client per profile:
+
+```sh
+./gradlew :server:run
 ```
 
-```powershell
-# terminal 2 (role B)
-$env:CLIENT_ROLE='B'; .\gradlew.bat :client:run
+```sh
+# terminal 1
+CLIENT_PROFILE=A MODE=manual ./gradlew :client:run
+
+# terminal 2
+CLIENT_PROFILE=B MODE=manual ./gradlew :client:run
 ```
 
-Both clients derive their own message chain from the shared `LOCATION` seed:
-role A writes on chain A and follows chain B, role B does the opposite. Every
-message embeds the sender's next write location, so the follower always knows
-where the next message will appear. The client polls the peer's chain every
-`POLL_INTERVAL_MS`.
+The clients load their preconfigured contact, perform a three-way handshake
+(`HELLO` from A, `ACK` from B, final `ACK` from A), and print
+`[contact] <name> is ready` on both sides. Manual commands:
 
-Manual-mode commands: `/send <text>` posts a message, `/receive` polls once,
-`/location <hex>` restarts the chat at another initial location, `/bye` exits.
-When `CHAT_KEY` or `LOCATION` is unset, the client generates a random value
-and prints it so it can be copied to the other client.
+- `/add_contact <name>` starts a new handshake and prints its `CONTACT_KEY` and
+  `WRITE_SEED`; paste the peer's `WRITE_SEED` when prompted.
+- `/add_contact <name> <key> <seed>` joins using the peer's printed values.
+- `/send <name> <message>` sends an encrypted message.
+- `/contacts` lists contacts, handshake state and shortened seeds.
+- `/quit` exits.
+
+Every message embeds the sender's next write location, so the receiver always
+knows where the next message will appear. The client polls each contact's peer
+seed every `POLL_INTERVAL_MS`.
+
+### Simulate mode
+
+`MODE=simulate` starts the same handshake and then sends a random sentence from
+a built-in list to a random confirmed contact every `SIMULATE_INTERVAL_MS`:
+
+```sh
+CLIENT_PROFILE=A MODE=simulate ./gradlew :client:run
+CLIENT_PROFILE=B MODE=simulate ./gradlew :client:run
+```
 
 ## Docker Compose
 
-Start the default three server replicas and the client:
-
 ```sh
+cp .env.example .env
 docker compose -f deploy/compose/docker-compose.yml up --build
 ```
 
-The number of servers is configurable:
+This starts three server replicas, two `client-simulate` replicas (profile A
+and B) and one `client-auto` verification client. The simulate clients use one
+Compose service; `deploy/docker/client-entrypoint.sh` claims profile A or B per
+replica through a shared `client-profiles` volume and `flock`.
+
+The scales are configurable:
 
 ```sh
-SERVER_REPLICAS=5 docker compose -f deploy/compose/docker-compose.yml up --build
+SERVER_REPLICAS=5 \
+CLIENT_SIMULATE_REPLICAS=2 \
+CLIENT_AUTO_REPLICAS=1 \
+docker compose -f deploy/compose/docker-compose.yml up --build
 ```
 
-All replicas share one Compose service name, `server`. The servers use it as
-their seed service (`SERVER_SEED_SERVICE=server`) and the client uses it as its
-membership seed (`CLIENT_SEEDS=server:1099`). No hardcoded `server1`,
-`server2`, etc. are needed. The replicas use the same internal ports because
-each has its own network namespace. `SERVER_HOST=auto` advertises the container
-IP in RMI stubs.
+`CLIENT_SIMULATE_REPLICAS` defaults to `2`; the two replicas need the A and B
+profiles. All replicas share the Compose service name `server`, which is used
+as `SERVER_SEED_SERVICE` and as the client membership seed
+(`CLIENT_SEEDS=server:1099`). `SERVER_HOST=auto` advertises the container IP in
+RMI stubs.
 
 ## Kubernetes
 
@@ -149,11 +174,13 @@ variables. System properties take precedence over environment variables.
 | `SERVER_PORT` | `1099` | Client fallback seed registry port |
 | `CONNECT_TIMEOUT_MS` | `30000` | How long the client retries seeds during initial connect |
 | `AUTO_INTERVAL_MS` | `5000` | Client auto-mode test interval |
-| `CHAT_KEY` | generated and printed | Shared AES-256 key (hex); every client must use the same value |
-| `LOCATION` | generated and printed | Initial chat location seed (hex); every client must use the same value |
-| `CLIENT_ROLE` | `A` | Which chain this client writes on: `A` or `B` |
-| `POLL_INTERVAL_MS` | `1000` | Client chat poll interval |
-| `MODE` | `verify` | Client mode: `verify`, `auto` or `manual` |
+| `POLL_INTERVAL_MS` | `1000` | Client contact polling interval |
+| `HANDSHAKE_TIMEOUT_MS` | `30000` | Timeout before the initiator resends HELLO (and reports the pending handshake) |
+| `SIMULATE_INTERVAL_MS` | `3000` | Delay between sentences in `simulate` mode |
+| `CLIENT_PROFILE` | unset | Local profile selector: `A` or `B` (Compose assigns it per replica) |
+| `CONTACT_KEY` | example value | AES-256 key shared by the preconfigured contact pair |
+| `CLIENT_A_*` / `CLIENT_B_*` | example values | Per-profile name, peer, write seed, peer seed, initiator flag and location RNG seed |
+| `MODE` | `manual` | Client mode: `verify`, `auto`, `manual` or `simulate` |
 
 The internal peer registry port is always `SERVER_REGISTRY_PORT + 100` and is
 not advertised to clients.
