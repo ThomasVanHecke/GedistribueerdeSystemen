@@ -623,12 +623,10 @@ public class ChatClient {
     }
 
     private String chooseAlgorithm() throws Exception {
-//        messageHandler.accept("Choose a symmetric encryption algorithm: (default: 1)");
-//        messageHandler.accept("[1] AES");
         String choice = requestInput("Choose a symmetric encryption algorithm: (default: 1)\n" +
                 "[1] AES\n"+
                 "> ");
-
+        if (choice == null) throw new IllegalArgumentException("cancelled");
         if (choice.isBlank() || "1".equals(choice)) {
             return "AES";
         }
