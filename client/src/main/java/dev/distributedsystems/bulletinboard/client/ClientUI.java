@@ -23,10 +23,10 @@ public class ClientUI {
 
     private void initializeUI() {
         JFrame frame = new JFrame("Bullet");
-        frame.setLocationRelativeTo(null);
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         frame.setSize(600, 500);
         frame.getContentPane().setLayout(new BorderLayout());
+        frame.setLocationRelativeTo(null);
 
         chatArea = new JTextArea();
         chatArea.setLineWrap(true);
@@ -193,7 +193,6 @@ public class ClientUI {
         );
 
         if (result != JOptionPane.OK_OPTION) {
-            appendMessage("[GUI] Add contact cancelled.");
             return null;
         }
 

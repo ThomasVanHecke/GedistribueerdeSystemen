@@ -336,7 +336,7 @@ public class ChatClient {
     }
 
     public void setMessageHandler(Consumer<String> handler) {
-        this.messageHandler = Objects.requireNonNull(handler);
+        messageHandler = Objects.requireNonNull(handler);
     }
 
     public void setInputHandler(InputHandler handler){
@@ -430,7 +430,7 @@ public class ChatClient {
         contacts.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> {
             Contact contact = entry.getValue();
             messageHandler.accept(String.format(
-                    "[contacts] %s ready=%s seed=%s peerSeed=%s%n",
+                    "[contacts] %s ready=%s seed=%s peerSeed=%s",
                     entry.getKey(),
                     contact.canCommunicate(),
                     contact.seed().toHex().substring(0, 8),
@@ -623,9 +623,10 @@ public class ChatClient {
     }
 
     private String chooseAlgorithm() throws Exception {
-        String choice = requestInput("Choose a symmetric encryption algorithm: (default: 1)\n" +
-                "[1] AES\n"+
-                "> ");
+        String choice = requestInput("""
+                Choose a symmetric encryption algorithm: (default: 1)
+                [1] AES
+                >\s""");
         if (choice == null) throw new IllegalArgumentException("cancelled");
         if (choice.isBlank() || "1".equals(choice)) {
             return "AES";
