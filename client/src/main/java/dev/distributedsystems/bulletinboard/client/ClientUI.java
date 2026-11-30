@@ -78,13 +78,13 @@ public class ClientUI {
 
                     // Eigen GUI-dialoog voor het uitwisselen van contactgegevens.
                     newClient.setContactSetupHandler(
-                            (contactName, contactKey, ownWriteSeed) ->
-                                    requestContactSetupOnEdt(
-                                            frame,
-                                            contactName,
-                                            contactKey,
-                                            ownWriteSeed
-                                    )
+                        (contactName, contactKey, ownWriteSeed) ->
+                            requestContactSetupOnEdt(
+                                frame,
+                                contactName,
+                                contactKey,
+                                ownWriteSeed
+                            )
                     );
 
                     // Verbinding gebeurt op de achtergrond.
@@ -97,17 +97,17 @@ public class ClientUI {
                         messageField.requestFocusInWindow();
 
                         appendMessage(
-                                "[GUI] Connected. Type /help for commands."
+                            "[GUI] Connected. Type /help for commands."
                         );
                     });
 
                 } catch (Exception ex) {
                     appendMessage(
-                            "[GUI] Connection failed: " + ex.getMessage()
+                        "[GUI] Connection failed: " + ex.getMessage()
                     );
 
                     SwingUtilities.invokeLater(
-                            () -> button.setEnabled(true)
+                        () -> button.setEnabled(true)
                     );
                 }
             }, "gui-connect-worker");
@@ -120,46 +120,46 @@ public class ClientUI {
     }
 
     private String requestContactSetupOnEdt(
-            JFrame frame,
-            String contactName,
-            String contactKey,
-            String ownWriteSeed
+        JFrame frame,
+        String contactName,
+        String contactKey,
+        String ownWriteSeed
     ) throws InterruptedException, InvocationTargetException {
 
         if (SwingUtilities.isEventDispatchThread()) {
             return showContactSetupDialog(
-                    frame, contactName, contactKey, ownWriteSeed
+                frame, contactName, contactKey, ownWriteSeed
             );
         }
 
         final String[] result = new String[1];
 
         SwingUtilities.invokeAndWait(() ->
-                result[0] = showContactSetupDialog(
-                        frame, contactName, contactKey, ownWriteSeed
-                )
+            result[0] = showContactSetupDialog(
+                frame, contactName, contactKey, ownWriteSeed
+            )
         );
 
         return result[0];
     }
 
     private String showContactSetupDialog(
-            JFrame frame,
-            String contactName,
-            String contactKey,
-            String ownWriteSeed
+        JFrame frame,
+        String contactName,
+        String contactKey,
+        String ownWriteSeed
     ) {
         JPanel panel = new JPanel();
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
 
         panel.add(new JLabel(
-                "Add contact: " + contactName
+            "Add contact: " + contactName
         ));
 
         panel.add(Box.createVerticalStrut(10));
 
         panel.add(new JLabel(
-                "Share this encryption key with your contact:"
+            "Share this encryption key with your contact:"
         ));
 
         JTextField keyField = createReadOnlyField(contactKey);
@@ -168,7 +168,7 @@ public class ClientUI {
         panel.add(Box.createVerticalStrut(10));
 
         panel.add(new JLabel(
-                "Share this WRITE_SEED with your contact:"
+            "Share this WRITE_SEED with your contact:"
         ));
 
         JTextField seedField = createReadOnlyField(ownWriteSeed);
@@ -177,19 +177,19 @@ public class ClientUI {
         panel.add(Box.createVerticalStrut(15));
 
         panel.add(new JLabel(
-                "Paste the WRITE_SEED received from "
-                        + contactName + ":"
+        "Paste the WRITE_SEED received from "
+                + contactName + ":"
         ));
 
         JTextField peerSeedField = new JTextField(42);
         panel.add(peerSeedField);
 
         int result = JOptionPane.showConfirmDialog(
-                frame,
-                panel,
-                "Add contact",
-                JOptionPane.OK_CANCEL_OPTION,
-                JOptionPane.PLAIN_MESSAGE
+            frame,
+            panel,
+            "Add contact",
+            JOptionPane.OK_CANCEL_OPTION,
+            JOptionPane.PLAIN_MESSAGE
         );
 
         if (result != JOptionPane.OK_OPTION) {
@@ -222,11 +222,12 @@ public class ClientUI {
         JButton copyButton = new JButton("Copy");
         copyButton.addActionListener(e -> {
             StringSelection selection =
-                    new StringSelection(field.getText());
+                new StringSelection(field.getText());
 
             Toolkit.getDefaultToolkit()
-                    .getSystemClipboard()
-                    .setContents(selection, null);
+            .getSystemClipboard()
+            .setContents(selection, null);
+
 
             appendMessage("[GUI] " + label + " copied to clipboard.");
         });
@@ -272,7 +273,7 @@ public class ClientUI {
         SwingUtilities.invokeLater(() -> {
             chatArea.append(message + "\n");
             chatArea.setCaretPosition(
-                    chatArea.getDocument().getLength()
+                chatArea.getDocument().getLength()
             );
         });
     }
