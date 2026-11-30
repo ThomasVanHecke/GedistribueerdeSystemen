@@ -11,6 +11,8 @@ public class App {
             case "verify" -> System.exit(chatClient.verify() ? 0 : 1);
             case "auto" -> chatClient.auto();
             case "manual" -> chatClient.manual();
+            case "simulate" -> chatClient.simulate();
+            case "gui" -> new ClientUI();
             default -> {
                 System.err.println("unknown MODE '" + mode + "' (expected verify or auto)");
                 System.exit(2);
