@@ -94,7 +94,7 @@ public class ChatClient {
         return thread;
     });
 
-    private static volatile Consumer<String> messageHandler = System.out::println;
+    private volatile Consumer<String> messageHandler = System.out::println;
 
     private volatile Connection connection;
 
@@ -192,7 +192,7 @@ public class ChatClient {
                 return;
             } catch (Exception e) {
                 lastFailure = e;
-                Thread.sleep(1000);
+                if (attempt < 2) Thread.sleep(1000);
             }
         }
 
@@ -439,11 +439,15 @@ public class ChatClient {
     }
 
     private void printHelp() {
-        messageHandler.accept("/add_contact <name>                  start a handshake and print key/seed");
-        messageHandler.accept("/add_contact <name> <key> <seed>     join with the peer's key and seed");
-        messageHandler.accept("/send <name> <message>               send an encrypted message");
-        messageHandler.accept("/contacts                            list contacts and handshake state");
-        messageHandler.accept("/quit                                exit");
+        messageHandler.accept(
+                """
+                /add_contact <name>                  start a handshake and print key/seed
+                /add_contact <name> <key> <seed>     join with the peer's key and seed
+                /send <name> <message>               send an encrypted message
+                /contacts                            list contacts and handshake state
+                /quit                                exit
+                """
+        );
     }
 
     private void loadPreconfiguredContact() {
@@ -712,7 +716,7 @@ public class ChatClient {
         return (IChatService) registry.lookup("chatservice");
     }
 
-    private static List<InetSocketAddress> parseSeeds() {
+    private List<InetSocketAddress> parseSeeds() {
         int defaultPort = Env.getInt("SERVER_PORT", 1099);
         String configured = Env.get("CLIENT_SEEDS", "");
         List<InetSocketAddress> result = new ArrayList<>();
