@@ -48,7 +48,6 @@ public class ChatService implements IChatService {
         ServerInfo owner = ownerFor(location.asUnsigned(), peers);
 
         if (owner == null || owner.id().equals(peers.self().id())) {
-            System.out.println("owner is null, or i am owner");
             putLocal(location, payload);
             return;
         }
@@ -58,7 +57,6 @@ public class ChatService implements IChatService {
             throw new RemoteException("owner unavailable: " + owner.id());
         }
         storage.putLocal(location, payload);
-        System.out.println("owner found and putLocal " + owner.id());
     }
 
     @Override

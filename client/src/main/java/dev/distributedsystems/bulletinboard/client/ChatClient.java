@@ -465,7 +465,6 @@ public class ChatClient {
     }
 
     private void poll(String name, Contact contact) {
-        System.out.println("Polling " + name);
         try {
             EncryptedPayload payload = get(contact.peerSeed().toSingleHashedLocation());
             Message message = codec(contact).decrypt(payload);
@@ -498,7 +497,6 @@ public class ChatClient {
             System.out.println("[" + name + "] " + text);
         } catch (LocationEmptyException ignored) {
             // No message at this location yet.
-            System.out.println(ignored.getMessage());
         } catch (Exception e) {
             System.out.println("[contact " + name + "] poll failed: " + e);
         }
