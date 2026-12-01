@@ -128,20 +128,33 @@ jobs:
           HETZNER_USER: ${{ secrets.HETZNER_USER }}
           HETZNER_PORT: ${{ secrets.HETZNER_PORT }}
           GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+          GHCR_USERNAME: ${{ github.actor }}
         run: |
           port="${HETZNER_PORT:-22}"
           if [ -z "$GHCR_TOKEN" ]; then
             echo "GHCR_TOKEN is required to create the ghcr-pull secret" >&2
             exit 1
           fi
+
           ssh -p "$port" "$HETZNER_USER@$HETZNER_HOST" \
             "kubectl create namespace bulletinboard --dry-run=client -o yaml | kubectl apply -f -"
-          printf '%s' "$GHCR_TOKEN" | ssh -p "$port" "$HETZNER_USER@$HETZNER_HOST" \
-            "kubectl -n bulletinboard create secret docker-registry ghcr-pull \
-              --docker-server=ghcr.io \
-              --docker-username='${{ github.actor }}' \
-              --docker-password-stdin \
-              --dry-run=client -o yaml | kubectl apply -f -"
+
+          auth="$(printf '%s:%s' "$GHCR_USERNAME" "$GHCR_TOKEN" | base64 -w0)"
+          dockerconfig="$(
+            printf '{"auths":{"ghcr.io":{"username":"%s","password":"%s","auth":"%s"}}}' \
+              "$GHCR_USERNAME" "$GHCR_TOKEN" "$auth" | base64 -w0
+          )"
+
+          cat <<EOF | ssh -p "$port" "$HETZNER_USER@$HETZNER_HOST" "kubectl apply -f -"
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: ghcr-pull
+            namespace: bulletinboard
+          type: kubernetes.io/dockerconfigjson
+          data:
+            .dockerconfigjson: ${dockerconfig}
+          EOF
 
       - name: Apply manifests and wait for rollout
         env:
