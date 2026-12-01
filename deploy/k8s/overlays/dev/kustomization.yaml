@@ -9,9 +9,41 @@ resources:
   - ../../base
 
 images:
-  - name: ghcr.io/OWNER/bulletinboard-server
+  - name: bulletinboard-server
     newName: ghcr.io/OWNER/bulletinboard-server
     newTag: latest
-  - name: ghcr.io/OWNER/bulletinboard-client
+  - name: bulletinboard-client
     newName: ghcr.io/OWNER/bulletinboard-client
     newTag: latest
+
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: gateway
+    patch: |-
+      - op: add
+        path: /spec/template/spec/imagePullSecrets
+        value:
+          - name: ghcr-pull
+  - target:
+      group: apps
+      version: v1
+      kind: StatefulSet
+      name: server
+    patch: |-
+      - op: add
+        path: /spec/template/spec/imagePullSecrets
+        value:
+          - name: ghcr-pull
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: client
+    patch: |-
+      - op: add
+        path: /spec/template/spec/imagePullSecrets
+        value:
+          - name: ghcr-pull

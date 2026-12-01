@@ -36,6 +36,7 @@ public class ChatServer implements PeerDirectory {
 
     private ServerInfo self;
     private ChatService service;
+    private MembershipEndpoint membership;
     private Mailbox mailbox;
     private Registry registry;
     private Registry peerRegistry;
@@ -94,9 +95,9 @@ public class ChatServer implements PeerDirectory {
 
             // Public client-facing membership endpoint. The client gets one
             // random server and never sees the full membership list.
-            MembershipEndpoint membership = new MembershipEndpoint(this.gossiper);
+            this.membership = new MembershipEndpoint(this.gossiper, this.self);
             this.membershipStub = (IMembership)
-                    UnicastRemoteObject.exportObject(membership, Env.getInt("SERVER_MEMBERSHIP_STUB_PORT", 0));
+                    UnicastRemoteObject.exportObject(this.membership, Env.getInt("SERVER_MEMBERSHIP_STUB_PORT", 0));
             this.registry.rebind(MEMBERSHIP_BINDING, this.membershipStub);
 
             // Internal peer-only registry. It is deliberately not exposed through

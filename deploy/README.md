@@ -6,11 +6,11 @@ modules as-is; the later stateless/bulletin-board rework drops in without
 changing the pipeline.
 
 ```
-.gitea/workflows/ci-cd.yml     Gitea Actions: build -> minikube deploy
-.github/workflows/ci-cd.yml     GitHub Actions: build -> GHCR -> deploy
-deploy/docker/                  Multi-stage Dockerfiles (server, client)
-deploy/compose/                 Local docker-compose (three P2P servers)
-deploy/k8s/base/                Namespace, server Deployment/Service/HPA, client Job
+.gitea/workflows/ci-cd.yml     Gitea Actions: build -> images -> Hetzner Compose
+.github/workflows/ci-cd.yml     GitHub Actions: build -> GHCR -> Hetzner Compose
+deploy/docker/                  Multi-stage Dockerfiles (server, client, entrypoint)
+deploy/compose/                 Local and Hetzner Docker Compose stack
+deploy/k8s/base/                Optional Kubernetes scaffolding (manual use)
 deploy/k8s/overlays/            dev / prod / minikube overlays (Kustomize)
 deploy/k8s/postgres/            Optional PostgreSQL cluster (for the future rework)
 ```
@@ -47,22 +47,29 @@ With the three servers running, start the client against all registry seeds:
 CLIENT_SEEDS=127.0.0.1:1099,127.0.0.1:1109,127.0.0.1:1119 ./gradlew :client:run
 ```
 
-Or start the scaled server service and client in containers:
+Or start the complete Compose stack (servers, simulate clients and the auto
+verification client):
 
 ```bash
 cd Project
+cp .env.example .env
 docker compose -f deploy/compose/docker-compose.yml up --build
 ```
 
-The default scale is three servers. Change it with `SERVER_REPLICAS`:
+The default scale is three servers, two simulate clients and one auto client.
+Change the scales with `SERVER_REPLICAS`, `CLIENT_SIMULATE_REPLICAS` (default
+`2`) and `CLIENT_AUTO_REPLICAS`:
 
 ```bash
-SERVER_REPLICAS=5 docker compose -f deploy/compose/docker-compose.yml up --build
+SERVER_REPLICAS=5 CLIENT_SIMULATE_REPLICAS=2 \
+  docker compose -f deploy/compose/docker-compose.yml up --build
 ```
 
 All server replicas share the Compose service name `server`. That name is used
-for `SERVER_SEED_SERVICE` and for the client's `CLIENT_SEEDS`, so no individual
-`server1`, `server2`, etc. names are required.
+for `SERVER_SEED_SERVICE` and for the clients' `CLIENT_SEEDS`, so no individual
+`server1`, `server2`, etc. names are required. The simulate clients are one
+scaled Compose service; their entrypoint claims profile A or B through the
+shared `client-profiles` volume.
 
 ## 3. Build container images
 
@@ -102,19 +109,17 @@ Optional PostgreSQL store (not used by the current server):
 kubectl apply -k deploy/k8s/postgres
 ```
 
-## 5. Gitea + minikube (self-hosted test)
+## 5. Gitea + Hetzner (Docker Compose)
 
-Use this to validate the pipeline locally before GitHub/cloud. The Gitea
-instance is expected at `http://192.168.0.2:3000` with the repository owned by
-`thomas`.
+Use this to deploy from the self-hosted Gitea runner to a Hetzner VM. The
+Gitea instance is expected at `http://192.168.0.2:3000` with the repository
+owned by `thomas`.
 
-**Runner prerequisites** (on the Gitea host, which already has kubectl +
-minikube):
+**Runner prerequisites** (on the Gitea host):
 
 1. Enable Actions: repository → Settings → check **Enable Repository Actions**.
 2. Install `act_runner` and register it with a **host-mode** label, e.g.
-   `ubuntu-latest:host`. Host mode runs jobs directly on the machine, so they
-   can use the host's `docker`, `minikube` and `kubectl`:
+   `ubuntu-latest:host`, so jobs can use the host's `docker` and `ssh`:
 
    ```bash
    act_runner register --no-interactive \
@@ -124,38 +129,47 @@ minikube):
      --labels ubuntu-latest:host
    ```
 
-   (or set `labels: ["ubuntu-latest:host"]` in `config.yaml`).
+3. Make sure the runner user can run `docker info` and reach the Hetzner host
+   over SSH.
 
-3. Make sure the runner user can run `docker info`, `minikube status` and
-   `kubectl get nodes`.
+**Hetzner host prerequisites:**
 
-4. Push to Gitea (this repo's `gitea` remote is
-   `ssh://git@192.168.0.2:222/thomas/Gedistribueerde_Systemen_Bulletinboard.git`):
+- Docker with the Compose plugin.
+- A user allowed to run `docker` (or `sudo docker`).
+- `~/bulletinboard` is created by the workflow; the first deploy copies
+  `.env.example` to `.env`. Edit `.env` on the host with real profile values
+  and secrets, then let subsequent deploys reuse it.
+- `gunzip` available for `docker load` streams.
 
-   ```bash
-   git add .
-   git commit -m "CI/CD: Gitea + minikube pipeline and k8s scaffolding"
-   git push gitea main
-   ```
+**Repository secrets** (Gitea → Settings → Secrets):
+
+| Secret | Meaning |
+|---|---|
+| `HETZNER_HOST` | Hetzner IP or DNS name |
+| `HETZNER_USER` | SSH user |
+| `HETZNER_SSH_KEY` | Private key with access to the host |
+| `HETZNER_PORT` | Optional SSH port, defaults to `22` |
 
 **What `.gitea/workflows/ci-cd.yml` does:**
 
-1. `build` – `./gradlew build` in `Project/`.
-2. `deploy` – builds `bulletinboard-{server,client}:<sha>`, loads them with
-   `minikube image load`, pins the tag in
-   `Project/deploy/k8s/overlays/minikube`, deletes the old load Job, applies
-   the overlay, and waits for the rollout.
+1. `build` – `./gradlew build`.
+2. `deploy` – builds `bulletinboard-{server,client}:<sha>`, copies the Compose
+   file and `.env.example`, streams both images with `docker save | gzip |
+   ssh "gunzip | docker load"`, then runs:
 
-No container registry is used, so the HTTP Gitea registry
-(`http://192.168.0.2:3000`) needs no insecure-registry or pull-secret setup.
-This is the simplest path for a first test; switch to the registry flow
-(section 6) for the cloud deployment.
+   ```bash
+   ENV_FILE=.env SERVER_IMAGE=... CLIENT_IMAGE=... \
+     docker compose up -d --no-build --remove-orphans
+   ```
+
+No container registry is used, so the HTTP Gitea registry needs no
+insecure-registry or pull-secret setup.
 
 Watch it:
 
 ```bash
-kubectl -n bulletinboard get pods,hpa -w
-kubectl -n bulletinboard logs job/chatclient-load
+ssh <user>@<hetzner-host> 'cd ~/bulletinboard && docker compose ps'
+ssh <user>@<hetzner-host> 'cd ~/bulletinboard && docker compose logs -f --tail=100'
 ```
 
 ## 6. GitHub Actions setup
@@ -165,38 +179,55 @@ The workflow (`.github/workflows/ci-cd.yml`) runs on pushes/PRs:
 1. **build** – `./gradlew build` (add tests later; the task picks them up).
 2. **image** – builds `server` and `client`, pushes to GHCR as
    `ghcr.io/<owner>/bulletinboard-{server,client}:<sha>` and `:latest`.
-3. **deploy** – on `main`, pins both images to the commit SHA and runs
-   `kubectl apply -k deploy/k8s/overlays/prod`.
+3. **deploy-hetzner** – on `main`, copies `deploy/compose/docker-compose.yml`
+   and `.env.example` to the Hetzner host, logs in to GHCR, pulls the pinned
+   images and runs `docker compose up -d --no-build --remove-orphans`.
 
 Configure these in the GitHub repository:
 
-- **Secret `KUBE_CONFIG`** – base64-encoded kubeconfig:
-  `base64 -w0 k3s.yaml`.
-- **Package visibility** – either make the GHCR packages public, or create an
-  image-pull secret in the cluster:
-  `kubectl -n bulletinboard create secret docker-registry ghcr-pull ...`.
+- **Secrets** `HETZNER_HOST`, `HETZNER_USER`, `HETZNER_SSH_KEY`, optional
+  `HETZNER_PORT`.
+- **Secret `GHCR_TOKEN`** – optional PAT with `read:packages`; if it is not
+  set, the workflow uses `GITHUB_TOKEN`. Make the GHCR packages public or give
+  the token read access.
 - **Image namespace** – the workflow uses `${{ github.repository_owner }}`.
   If your owner/repo contains uppercase characters, lowercase it (GHCR
   requires lowercase image names).
 - **Environment `production`** – optionally add required reviewers as a
   manual deployment gate.
 
-## 7. Driving load and watching scale-out
+The first deploy copies `.env.example` to `~/bulletinboard/.env` on the host.
+Edit that file with real `CONTACT_KEY`/profile values and keep it across
+deploys.
 
-The `chatclient-load` Job runs client verification sessions. Increase load by
-raising `parallelism`/`completions` in `deploy/k8s/base/client-load-job.yaml`:
+## 7. Verifying the Hetzner deployment
+
+On the host:
 
 ```bash
-kubectl -n bulletinboard get hpa chatserver -w
-kubectl -n bulletinboard get pods -w
-kubectl -n bulletinboard logs job/chatclient-load
+cd ~/bulletinboard
+docker compose ps
+docker compose logs --tail=100 client-auto
+docker compose logs --tail=100 client-simulate
 ```
 
-The HPA scales `chatserver` between 1 and 10 replicas at 70% CPU.
+Expected:
 
-> Note: mailbox data is local to each server and is not replicated yet. The
-> HPA and load Job demonstrate the deployment and scaling mechanics; durable
-> partitions require replication across servers.
+- One `server` container (or `SERVER_REPLICAS`) is `Up`.
+- `client-auto` logs `CHAT OK` every `AUTO_INTERVAL_MS`.
+- Two `client-simulate` containers are `Up`; one logs
+  `[simulate] alice starting`, the other `[simulate] bob starting`, followed by
+  `is ready` and random sentences in both logs.
+
+The Compose file defaults to two simulate replicas and one auto client:
+
+```bash
+SERVER_REPLICAS=1 CLIENT_SIMULATE_REPLICAS=2 CLIENT_AUTO_REPLICAS=1 \
+  docker compose up -d --no-build --remove-orphans
+```
+
+The Kubernetes manifests under `deploy/k8s/` remain available for manual
+cluster deployments, but the CI workflows now target the Hetzner Compose host.
 
 ## 8. Known limitations of the current (outdated) code
 

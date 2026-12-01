@@ -1,17 +1,52 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
-# Production overlay. The CI pipeline runs `kustomize edit set image` to pin
-# both images to the exact commit SHA before applying this overlay.
+# Production overlay. The GitHub workflow pins both images to the commit SHA
+# before rendering/applying this overlay.
 namespace: bulletinboard
 
 resources:
   - ../../base
 
 images:
-  - name: ghcr.io/OWNER/bulletinboard-server
+  - name: bulletinboard-server
     newName: ghcr.io/OWNER/bulletinboard-server
     newTag: latest
-  - name: ghcr.io/OWNER/bulletinboard-client
+  - name: bulletinboard-client
     newName: ghcr.io/OWNER/bulletinboard-client
     newTag: latest
+
+# The workflow creates this secret in the bulletinboard namespace from the
+# GHCR_TOKEN repository secret. Remove these patches if the GHCR packages are
+# public.
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: gateway
+    patch: |-
+      - op: add
+        path: /spec/template/spec/imagePullSecrets
+        value:
+          - name: ghcr-pull
+  - target:
+      group: apps
+      version: v1
+      kind: StatefulSet
+      name: server
+    patch: |-
+      - op: add
+        path: /spec/template/spec/imagePullSecrets
+        value:
+          - name: ghcr-pull
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: client
+    patch: |-
+      - op: add
+        path: /spec/template/spec/imagePullSecrets
+        value:
+          - name: ghcr-pull

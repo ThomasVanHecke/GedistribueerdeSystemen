@@ -1,18 +1,17 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
-# Overlay for a local minikube cluster. Images are built locally and loaded
-# with `minikube image load`; the CI job rewrites newTag to the commit SHA
-# before applying. No container registry is needed.
+# Overlay for a local minikube/kind cluster. Images are built locally and
+# loaded with `minikube image load` / `kind load docker-image`.
 namespace: bulletinboard
 
 resources:
   - ../../base
 
 images:
-  - name: ghcr.io/OWNER/bulletinboard-server
+  - name: bulletinboard-server
     newName: bulletinboard-server
     newTag: local
-  - name: ghcr.io/OWNER/bulletinboard-client
+  - name: bulletinboard-client
     newName: bulletinboard-client
     newTag: local
