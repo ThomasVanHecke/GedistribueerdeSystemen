@@ -17,13 +17,13 @@ final class MembershipEndpoint implements IMembership {
 
     MembershipEndpoint(GossipManager gossip, ServerInfo self) {
         this.gossip = gossip;
-        this.self = self; 
+        this.self = self;
     }
 
     @Override
     public ServerInfo getServer() throws RemoteException {
         if (Boolean.parseBoolean(Env.get("MEMBERSHIP_RETURN_SELF", "false"))) {
-          return this.self;
+            return this.self;
         }
         List<ServerInfo> servers = gossip.getServers();
         if (servers.isEmpty()) {
