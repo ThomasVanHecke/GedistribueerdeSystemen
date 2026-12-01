@@ -157,9 +157,9 @@ public class ChatClient {
         for (int attempt = 0; attempt < 3; attempt++) {
             try {
                 ServerInfo server = current.membership().getServer();
-                if (server.id().equals(current.server().id())) {
-                    throw new RemoteException("membership selected the current server again");
-                }
+                // if (server.id().equals(current.server().id())) {
+                //     throw new RemoteException("membership selected the current server again");
+                // }
 
                 IChatService chatService = lookupChatService(server);
                 this.connection = new Connection(current.membership(), server, chatService);

@@ -37,6 +37,7 @@ public class ChatServer implements PeerDirectory {
     private ServerInfo self;
     private ChatService service;
     private MembershipEndpoint membership;
+    private ChatStorageService storage;
     private Mailbox mailbox;
     private Registry registry;
     private Registry peerRegistry;
@@ -103,7 +104,7 @@ public class ChatServer implements PeerDirectory {
             // Internal peer-only registry. It is deliberately not exposed through
             // the public registry, so clients only see chatservice and membership.
             this.peerRegistry = LocateRegistry.createRegistry(peerRegistryPort);
-            ChatStorageService storage = new ChatStorageService(this.service);
+            this.storage = new ChatStorageService(this.service);
             this.chatStorageStub = (IChatStorage) UnicastRemoteObject.exportObject(storage, 0);
             this.peerRegistry.rebind(CHATSTORAGE_BINDING, this.chatStorageStub);
 
@@ -321,7 +322,7 @@ public class ChatServer implements PeerDirectory {
 
             active.add(info.id());
             PeerConnection current = this.peerConnections.get(info.id());
-            if (current != null && current.info().equals(info)) continue;
+            // if (current != null && current.info().equals(info)) continue;
 
             try {
                 Registry remoteRegistry = LocateRegistry.getRegistry(info.host(), info.registryPort());
