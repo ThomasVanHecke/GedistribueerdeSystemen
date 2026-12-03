@@ -28,6 +28,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -61,19 +62,15 @@ public class ChatClient {
 
     private record Connection(IMembership membership, ServerInfo server, IChatService chatService) {}
 
-    //interface specifieke input provider -> GUI en console geven eigen implementatie
+    // interface specifieke input provider -> GUI en console geven eigen implementatie
     @FunctionalInterface
-    public interface InputHandler{
+    public interface InputHandler {
         String requestInput(String prompt) throws Exception;
     }
 
     @FunctionalInterface
-    public interface ContactSetupHandler{
-        String requestPeerSeed(
-                String contactName,
-                String contactKey,
-                String ownWriteSeed
-        ) throws Exception;
+    public interface ContactSetupHandler {
+        String requestPeerSeed(String contactName, String contactKey, String ownWriteSeed) throws Exception;
     }
 
     private static final List<String> WITTY_SENTENCES = List.of(
@@ -116,38 +113,11 @@ public class ChatClient {
         this.random = createLocationRandom();
         this.seeds = parseSeeds();
 
-        if (connectImmediately){
+        if (connectImmediately) {
             connect();
         }
     }
 
-
-    /**
-     * The location RNG can be made reproducible per client with
-     * {@code CLIENT_<profile>_SECURE_RANDOM_SEED} or the global
-     * {@code SECURE_RANDOM_SEED}. AES-GCM IVs deliberately use a separate,
-     * OS-seeded RNG so two clients sharing a location seed can never reuse a
-     * GCM nonce.
-     */
-    private static SecureRandom createLocationRandom() {
-        String profile = Env.get("CLIENT_PROFILE", "").trim().toUpperCase(Locale.ROOT);
-        String configured = profile.isEmpty() ? "" : Env.get("CLIENT_" + profile + "_SECURE_RANDOM_SEED", "");
-        if (configured.isBlank()) {
-            configured = Env.get("SECURE_RANDOM_SEED", "");
-        }
-        if (configured.isBlank()) {
-            return new SecureRandom();
-        }
-
-        byte[] seed = configured.getBytes(StandardCharsets.UTF_8);
-        try {
-            SecureRandom secureRandom = SecureRandom.getInstance("SHA1PRNG");
-            secureRandom.setSeed(seed);
-            return secureRandom;
-        } catch (NoSuchAlgorithmException e) {
-            return new SecureRandom(seed);
-        }
-    }
     /**
      * The location RNG can be made reproducible per client with
      * {@code CLIENT_<profile>_SECURE_RANDOM_SEED} or the global
@@ -338,7 +308,6 @@ public class ChatClient {
         }
     }
 
-
     public void GUIconnect() throws Exception {
         connect();
         loadPreconfiguredContact();
@@ -371,15 +340,15 @@ public class ChatClient {
         messageHandler = Objects.requireNonNull(handler);
     }
 
-    public void setInputHandler(InputHandler handler){
+    public void setInputHandler(InputHandler handler) {
         this.inputHandler = Objects.requireNonNull(handler);
     }
 
-    public void setContactSetupHandler(ContactSetupHandler handler){
+    public void setContactSetupHandler(ContactSetupHandler handler) {
         this.contactSetupHandler = Objects.requireNonNull(handler);
     }
 
-    private void shutdown(){
+    private void shutdown() {
         System.exit(0);
     }
 
@@ -407,11 +376,7 @@ public class ChatClient {
         String peerSeedHex;
 
         if (contactSetupHandler != null) {
-            peerSeedHex = contactSetupHandler.requestPeerSeed(
-                    name,
-                    keyHex,
-                    ownSeedHex
-            );
+            peerSeedHex = contactSetupHandler.requestPeerSeed(name, keyHex, ownSeedHex);
         } else {
             messageHandler.accept("CONTACT_KEY=" + keyHex);
             messageHandler.accept("WRITE_SEED=" + ownSeedHex);
@@ -471,15 +436,13 @@ public class ChatClient {
     }
 
     private void printHelp() {
-        messageHandler.accept(
-                """
+        messageHandler.accept("""
                 /add_contact <name>                  start a handshake and print key/seed
                 /add_contact <name> <key> <seed>     join with the peer's key and seed
                 /send <name> <message>               send an encrypted message
                 /contacts                            list contacts and handshake state
                 /quit                                exit
-                """
-        );
+                """);
     }
 
     private void loadPreconfiguredContact() {
@@ -693,7 +656,7 @@ public class ChatClient {
         return Env.get("CLIENT_" + profile + "_NAME", profile);
     }
 
-    private String requestInput(String prompt) throws Exception{
+    private String requestInput(String prompt) throws Exception {
         InputHandler handler = inputHandler;
         if (handler == null) {
             throw new IllegalStateException("input handler is not configured");
@@ -818,8 +781,8 @@ public class ChatClient {
         } catch (Exception e) {
             messageHandler.accept("CHAT FAIL server="
                     + (this.connection == null
-                    ? "none"
-                    : this.connection.server().id())
+                            ? "none"
+                            : this.connection.server().id())
                     + " error=" + e);
             return false;
         }
