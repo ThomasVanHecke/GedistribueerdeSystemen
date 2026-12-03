@@ -1,5 +1,6 @@
 package dev.distributedsystems.bulletinboard.server;
 
+import dev.distributedsystems.bulletinboard.api.Env;
 import dev.distributedsystems.bulletinboard.api.IMembership;
 import dev.distributedsystems.bulletinboard.api.ServerInfo;
 import java.rmi.RemoteException;
@@ -12,13 +13,18 @@ import java.util.concurrent.ThreadLocalRandom;
  */
 final class MembershipEndpoint implements IMembership {
     private final GossipManager gossip;
+    private final ServerInfo self;
 
-    MembershipEndpoint(GossipManager gossip) {
+    MembershipEndpoint(GossipManager gossip, ServerInfo self) {
         this.gossip = gossip;
+        this.self = self;
     }
 
     @Override
     public ServerInfo getServer() throws RemoteException {
+        if (Boolean.parseBoolean(Env.get("MEMBERSHIP_RETURN_SELF", "false"))) {
+            return this.self;
+        }
         List<ServerInfo> servers = gossip.getServers();
         if (servers.isEmpty()) {
             throw new RemoteException("no servers available");

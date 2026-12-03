@@ -1,10 +1,18 @@
-# P2P demo: one scaled chat-server service plus a client.
+# P2P demo: scaled chat-server service, scaled simulate clients, and an auto
+# verification client.
 #
-# `scale` is configurable through SERVER_REPLICAS, for example:
-#   SERVER_REPLICAS=5 docker compose -f deploy/compose/docker-compose.yml up --build
+# `scale` is configurable through the environment:
+#   SERVER_REPLICAS=5
+#   CLIENT_SIMULATE_REPLICAS=2
+#   CLIENT_AUTO_REPLICAS=1
+#
+# The simulate service is one Compose service with N replicas. Each replica
+# claims profile A or B through deploy/docker/client-entrypoint.sh, using the
+# shared client-profiles volume and flock. Compose itself does not expose a
+# replica ordinal.
 services:
   server:
-    image: bulletinboard-server:local
+    image: ${SERVER_IMAGE:-bulletinboard-server:local}
     build:
       # root of project
       context: ../..
@@ -13,7 +21,7 @@ services:
     networks:
       - bulletinboard
     env_file:
-      - path: ../../.env
+      - path: ${ENV_FILE:-../../.env}
         required: false
     environment:
       SERVER_HOST: auto
@@ -26,21 +34,46 @@ services:
       SERVER_SEED_SERVICE_PORT: "5001"
     restart: unless-stopped
 
-  client:
+  client-simulate:
+    image: ${CLIENT_IMAGE:-bulletinboard-client:local}
     build:
       # root of project
       context: ../..
       dockerfile: deploy/docker/client.Dockerfile
+    scale: ${CLIENT_SIMULATE_REPLICAS:-2}
     networks:
       - bulletinboard
     depends_on:
       - server
+    env_file:
+      - path: ${ENV_FILE:-../../.env}
+        required: false
     environment:
       CLIENT_SEEDS: server:1099
-      MODE: "auto"
+      MODE: simulate
+    volumes:
+      - client-profiles:/state
+
+  client-auto:
+    image: ${CLIENT_IMAGE:-bulletinboard-client:local}
+    build:
+      # root of project
+      context: ../..
+      dockerfile: deploy/docker/client.Dockerfile
+    scale: ${CLIENT_AUTO_REPLICAS:-1}
+    networks:
+      - bulletinboard
+    depends_on:
+      - server
     env_file:
-      - path: ../../.env
+      - path: ${ENV_FILE:-../../.env}
         required: false
+    environment:
+      CLIENT_SEEDS: server:1099
+      MODE: auto
+
+volumes:
+  client-profiles:
 
 networks:
   bulletinboard:

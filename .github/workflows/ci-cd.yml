@@ -1,7 +1,7 @@
 name: CI/CD
 
-# Build the Gradle project, publish the server/client images to GHCR,
-# and (on main) deploy the manifests to the Kubernetes cluster.
+# Build the Gradle project, publish the server/client images to GHCR, and
+# deploy the Kubernetes manifests to the Hetzner k3s host.
 #
 # This file lives at the root of this repository (.github/workflows/).
 
@@ -13,7 +13,6 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAMESPACE: ${{ github.repository_owner }}
 
 jobs:
   build:
@@ -64,6 +63,12 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # GHCR requires lowercase image paths. github.repository_owner may
+      # contain uppercase letters, so normalize it once per job.
+      - name: Compute lowercase image namespace
+        id: ns
+        run: echo "value=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+
       - name: Build and push ${{ matrix.name }}
         uses: docker/build-push-action@v6
         with:
@@ -71,39 +76,105 @@ jobs:
           file: ${{ matrix.dockerfile }}
           push: true
           tags: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/bulletinboard-${{ matrix.name }}:${{ github.sha }}
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/bulletinboard-${{ matrix.name }}:latest
+            ${{ env.REGISTRY }}/${{ steps.ns.outputs.value }}/bulletinboard-${{ matrix.name }}:${{ github.sha }}
+            ${{ env.REGISTRY }}/${{ steps.ns.outputs.value }}/bulletinboard-${{ matrix.name }}:latest
 
-  deploy:
-    name: Deploy
+  deploy-hetzner:
+    name: Deploy (Hetzner / k3s)
     needs: image
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     environment: production
+    permissions:
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@v4
 
-      - uses: azure/setup-kubectl@v4
-        with:
-          version: latest
+      # Keep this in sync with the image job above.
+      - name: Compute lowercase image references
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          echo "SERVER_IMAGE=ghcr.io/$owner/bulletinboard-server:${GITHUB_SHA}" >> "$GITHUB_ENV"
+          echo "CLIENT_IMAGE=ghcr.io/$owner/bulletinboard-client:${GITHUB_SHA}" >> "$GITHUB_ENV"
 
       - uses: imranismail/setup-kustomize@v2
 
-      - name: Configure kubeconfig
-        run: |
-          mkdir -p "$HOME/.kube"
-          printf '%s' "${{ secrets.KUBE_CONFIG }}" | base64 -d > "$HOME/.kube/config"
-          chmod 600 "$HOME/.kube/config"
-
-      - name: Pin image tags to this commit
+      - name: Pin images to this commit
         working-directory: deploy/k8s/overlays/prod
         run: |
-          kustomize edit set image \
-            ghcr.io/OWNER/bulletinboard-server=${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/bulletinboard-server:${{ github.sha }}
-          kustomize edit set image \
-            ghcr.io/OWNER/bulletinboard-client=${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/bulletinboard-client:${{ github.sha }}
+          kustomize edit set image bulletinboard-server="$SERVER_IMAGE"
+          kustomize edit set image bulletinboard-client="$CLIENT_IMAGE"
+
+      - name: Render manifests
+        run: kustomize build deploy/k8s/overlays/prod > "$RUNNER_TEMP/bulletinboard.yaml"
+
+      - name: Configure SSH
+        env:
+          HETZNER_HOST: ${{ secrets.HETZNER_HOST }}
+          HETZNER_USER: ${{ secrets.HETZNER_USER }}
+          HETZNER_PORT: ${{ secrets.HETZNER_PORT }}
+          HETZNER_SSH_KEY: ${{ secrets.HETZNER_SSH_KEY }}
+        run: |
+          port="${HETZNER_PORT:-22}"
+          mkdir -p ~/.ssh
+          printf '%s\n' "$HETZNER_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -p "$port" "$HETZNER_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Create namespace and GHCR pull secret
+        env:
+          HETZNER_HOST: ${{ secrets.HETZNER_HOST }}
+          HETZNER_USER: ${{ secrets.HETZNER_USER }}
+          HETZNER_PORT: ${{ secrets.HETZNER_PORT }}
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+          GHCR_USERNAME: ${{ github.actor }}
+        run: |
+          port="${HETZNER_PORT:-22}"
+          if [ -z "$GHCR_TOKEN" ]; then
+            echo "GHCR_TOKEN is required to create the ghcr-pull secret" >&2
+            exit 1
+          fi
+
+          ssh -p "$port" "$HETZNER_USER@$HETZNER_HOST" \
+            "kubectl create namespace bulletinboard --dry-run=client -o yaml | kubectl apply -f -"
+
+          auth="$(printf '%s:%s' "$GHCR_USERNAME" "$GHCR_TOKEN" | base64 -w0)"
+          dockerconfig="$(
+            printf '{"auths":{"ghcr.io":{"username":"%s","password":"%s","auth":"%s"}}}' \
+              "$GHCR_USERNAME" "$GHCR_TOKEN" "$auth" | base64 -w0
+          )"
+
+          cat <<EOF | ssh -p "$port" "$HETZNER_USER@$HETZNER_HOST" "kubectl apply -f -"
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: ghcr-pull
+            namespace: bulletinboard
+          type: kubernetes.io/dockerconfigjson
+          data:
+            .dockerconfigjson: ${dockerconfig}
+          EOF
 
       - name: Apply manifests and wait for rollout
+        env:
+          HETZNER_HOST: ${{ secrets.HETZNER_HOST }}
+          HETZNER_USER: ${{ secrets.HETZNER_USER }}
+          HETZNER_PORT: ${{ secrets.HETZNER_PORT }}
         run: |
-          kubectl apply -k deploy/k8s/overlays/prod
-          kubectl -n bulletinboard rollout status deployment/chatserver --timeout=180s
+          port="${HETZNER_PORT:-22}"
+
+          # Migrate from older manifests. Kustomize does not prune resources
+          # that were removed from the kustomization.
+          ssh -p "$port" "$HETZNER_USER@$HETZNER_HOST" \
+            "kubectl -n bulletinboard delete pod gateway --ignore-not-found;
+             kubectl -n bulletinboard delete service external --ignore-not-found"
+
+          ssh -p "$port" "$HETZNER_USER@$HETZNER_HOST" \
+            "kubectl apply -f -" < "$RUNNER_TEMP/bulletinboard.yaml"
+
+          ssh -p "$port" "$HETZNER_USER@$HETZNER_HOST" "
+            kubectl -n bulletinboard rollout status statefulset/server --timeout=180s &&
+            kubectl -n bulletinboard rollout status deployment/gateway --timeout=180s &&
+            kubectl -n bulletinboard get pods,svc,endpoints
+          "

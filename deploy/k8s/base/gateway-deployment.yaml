@@ -1,0 +1,77 @@
+# Client-facing entry point. It is the only server pod that is exposed
+# outside the cluster. hostNetwork makes SERVER_HOST (the node IP) match the
+# address where the RMI ports are actually bound; this also lets the internal
+# server pods reach the gateway's gossip and peer-registry ports.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: bulletinboard
+  labels:
+    app: gateway
+spec:
+  replicas: 1
+  # hostNetwork binds 1099/1100/1101/5001/1199 on the node. A rolling update
+  # would start the replacement before the old pod releases those ports, so
+  # recreate the pod instead.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: gateway
+  template:
+    metadata:
+      annotations:
+        kubectl.kubernetes.io/default-container: gateway
+      labels:
+        app: gateway
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+      - name: gateway
+        image: bulletinboard-server:local
+        ports:
+        - containerPort: 1099
+          name: registry
+        - containerPort: 1100
+          name: chatservice
+        - containerPort: 1101
+          name: membership
+        env:
+        # External clients always stay on the pod they reached first. The
+        # other server pods keep returning a random member.
+        - name: MEMBERSHIP_RETURN_SELF
+          value: "true"
+        # status.hostIP is the node IP. On kind this is 172.18.0.2; on a
+        # Hetzner node it must be the public IP/DNS that clients use.
+        - name: SERVER_HOST
+          valueFrom:
+            fieldRef:
+              fieldPath: status.hostIP
+        - name: SERVER_REGISTRY_PORT
+          value: "1099"
+        - name: SERVER_CHATSERVICE_STUB_PORT
+          value: "1100"
+        - name: SERVER_MEMBERSHIP_STUB_PORT
+          value: "1101"
+        - name: SERVER_GOSSIP_PORT
+          value: "5001"
+        - name: SERVER_SEED_SERVICE
+          value: server
+        - name: SERVER_SEED_SERVICE_PORT
+          value: "5001"
+        resources:
+          requests:
+            cpu: 100m
+            memory: 200Mi
+          limits:
+            cpu: 200m
+            memory: 500Mi
+        volumeMounts:
+        - name: localtime
+          mountPath: /etc/localtime
+      volumes:
+      - name: localtime
+        hostPath:
+          path: /usr/share/zoneinfo/Asia/Taipei

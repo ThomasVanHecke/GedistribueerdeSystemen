@@ -8,4 +8,6 @@ RUN chmod +x gradlew \
 FROM eclipse-temurin:21-jre
 WORKDIR /app
 COPY --from=build /src/client/build/install/client /app
-ENTRYPOINT ["/app/bin/client"]
+COPY deploy/docker/client-entrypoint.sh /app/client-entrypoint.sh
+RUN chmod +x /app/client-entrypoint.sh
+ENTRYPOINT ["/app/client-entrypoint.sh"]

@@ -1,4 +1,3 @@
-
 package dev.distributedsystems.bulletinboard.client;
 
 import javax.swing.*;

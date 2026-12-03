@@ -1,0 +1,43 @@
+# https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: server
+  namespace: bulletinboard
+spec:
+  selector:
+    matchLabels:
+      app: server # has to match .spec.template.metadata.labels
+  serviceName: "server"
+  replicas: 1 # by default is 1
+  template:
+    metadata:
+      annotations:
+        kubectl.kubernetes.io/default-container:  server
+      labels:
+        app: server # has to match .spec.selector.matchLabels
+    spec:
+      terminationGracePeriodSeconds: 10
+      containers:
+      - name: server
+        image: bulletinboard-server:local
+        ports:
+        - containerPort: 1099
+          name: registry
+        - containerPort: 1100
+          name: chatservice
+        - containerPort: 1101
+          name: membership
+        env:
+        - name: SERVER_HOST
+          value: server
+        - name: SERVER_GOSSIP_PORT
+          value: "5001"
+        - name: SERVER_REGISTRY_PORT
+          value: "1099"
+        - name: SERVER_CHATSERVICE_STUB_PORT
+          value: "1100"
+        - name: SERVER_MEMBERSHIP_STUB_PORT
+          value: "1101"
+---
+

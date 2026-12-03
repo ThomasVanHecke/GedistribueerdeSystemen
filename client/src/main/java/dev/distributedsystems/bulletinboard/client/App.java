@@ -13,7 +13,7 @@ public class App {
             case "simulate" -> new ChatClient().simulate();
             case "gui" -> new ClientUI();
             default -> {
-                System.err.println("unknown MODE '" + mode + "' (expected verify or auto)");
+                System.err.println("unknown MODE '" + mode + "' (expected verify, auto, manual, or simulate)");
                 System.exit(2);
             }
         }

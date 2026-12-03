@@ -22,7 +22,13 @@ import java.rmi.registry.LocateRegistry;
 import java.rmi.registry.Registry;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -142,6 +148,32 @@ public class ChatClient {
             return new SecureRandom(seed);
         }
     }
+    /**
+     * The location RNG can be made reproducible per client with
+     * {@code CLIENT_<profile>_SECURE_RANDOM_SEED} or the global
+     * {@code SECURE_RANDOM_SEED}. AES-GCM IVs deliberately use a separate,
+     * OS-seeded RNG so two clients sharing a location seed can never reuse a
+     * GCM nonce.
+     */
+    private static SecureRandom createLocationRandom() {
+        String profile = Env.get("CLIENT_PROFILE", "").trim().toUpperCase(Locale.ROOT);
+        String configured = profile.isEmpty() ? "" : Env.get("CLIENT_" + profile + "_SECURE_RANDOM_SEED", "");
+        if (configured.isBlank()) {
+            configured = Env.get("SECURE_RANDOM_SEED", "");
+        }
+        if (configured.isBlank()) {
+            return new SecureRandom();
+        }
+
+        byte[] seed = configured.getBytes(StandardCharsets.UTF_8);
+        try {
+            SecureRandom secureRandom = SecureRandom.getInstance("SHA1PRNG");
+            secureRandom.setSeed(seed);
+            return secureRandom;
+        } catch (NoSuchAlgorithmException e) {
+            return new SecureRandom(seed);
+        }
+    }
 
     public void connect() throws Exception {
         long deadline = System.currentTimeMillis() + Env.getInt("CONNECT_TIMEOUT_MS", 30_000);
@@ -181,9 +213,9 @@ public class ChatClient {
         for (int attempt = 0; attempt < 3; attempt++) {
             try {
                 ServerInfo server = current.membership().getServer();
-                if (server.id().equals(current.server().id())) {
-                    throw new RemoteException("membership selected the current server again");
-                }
+                // if (server.id().equals(current.server().id())) {
+                //     throw new RemoteException("membership selected the current server again");
+                // }
 
                 IChatService chatService = lookupChatService(server);
                 this.connection = new Connection(current.membership(), server, chatService);
@@ -583,6 +615,7 @@ public class ChatClient {
             contact.setPeerSeed(next);
             messageHandler.accept("[" + name + "] " + text);
         } catch (LocationEmptyException ignored) {
+            // No message at this location yet.
         } catch (Exception e) {
             messageHandler.accept("[contact " + name + "] poll failed: " + e);
         }
