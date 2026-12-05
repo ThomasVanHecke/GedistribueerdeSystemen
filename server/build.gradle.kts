@@ -38,12 +38,3 @@ tasks.named<JavaExec>("run") {
     onlyIf { !genericRootRun }
 }
 
-// Tiny manual smoke test: puts one value and reads it back through a server.
-// ./gradlew :server:runPutGetDemo -PdemoValue="hello"
-tasks.register<JavaExec>("runPutGetDemo") {
-    group = "application"
-    description = "Puts and gets one value through a running server."
-    mainClass.set("dev.distributedsystems.bulletinboard.server.PutGetDemo")
-    classpath = sourceSets["main"].runtimeClasspath
-    args(project.findProperty("demoValue")?.toString() ?: "hello from PutGetDemo")
-}
