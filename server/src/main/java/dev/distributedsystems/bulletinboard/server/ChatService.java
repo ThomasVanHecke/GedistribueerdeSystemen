@@ -1,7 +1,6 @@
 package dev.distributedsystems.bulletinboard.server;
 
 import dev.distributedsystems.bulletinboard.api.*;
-
 import java.math.BigInteger;
 import java.rmi.RemoteException;
 import java.util.HashMap;
