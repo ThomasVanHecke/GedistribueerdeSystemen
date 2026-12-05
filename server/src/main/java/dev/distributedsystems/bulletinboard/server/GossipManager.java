@@ -179,6 +179,17 @@ public class GossipManager {
         return state != null && state.isAlive();
     }
 
+    /**
+     * True when the peer's incarnation is newer than this server's own. The
+     * incarnation is stamped at startup, so this distinguishes a peer that
+     * joined later from peers that were already running when this server
+     * started. Used to make only the existing side drive a scale-up copy.
+     */
+    public boolean startedAfterSelf(String serverId) {
+        ServerState state = this.membership.get(serverId);
+        return state != null && state.incarnation() > this.selfState.incarnation();
+    }
+
     private List<ServerInfo> snapshot(boolean aliveOnly) {
         List<ServerInfo> servers = new ArrayList<>();
         for (ServerState state : this.membership.values()) {

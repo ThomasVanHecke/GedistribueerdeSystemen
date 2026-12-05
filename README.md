@@ -52,6 +52,19 @@ CLIENT_SEEDS=127.0.0.1:1099,127.0.0.1:1109,127.0.0.1:1119 ./gradlew :client:run
 The client picks one random available server for its connection and calls only
 `put`/`get` on that server.
 
+## Scaling up at runtime
+
+The ring is scale-up only. Servers are never removed, and a dead server is
+expected to return with the same identity. Start one additional server at a
+time with the same discovery settings. Gossip adds it to the ring immediately;
+the existing servers then run a copy-only rebalance and push the keys the new
+server now owns to it. Mailbox entries are never deleted by this job.
+
+If the membership currently has `N` servers, adding one moves roughly
+`1/(N+1)` of the key space. Wait until the existing servers log
+`[rebalance] ... pending target(s) []` before adding the next one. Scaling down
+is not supported.
+
 ## Chat between two clients
 
 Chat is contact-based: every contact has its own AES key and its own pair of
@@ -170,6 +183,10 @@ variables. System properties take precedence over environment variables.
 | `SERVER_SEED_SERVICE` | unset | DNS name resolved to multiple seed addresses (Kubernetes headless Service) |
 | `SERVER_SEED_SERVICE_PORT` | `SERVER_SEED_PORT` | Port used for `SERVER_SEED_SERVICE` addresses |
 | `MAILBOX_DB` | `mailbox-<id>.db` | Optional per-server SQLite file override |
+| `REBALANCE_DELAY_MS` | `3000` | Delay before a join-triggered mailbox copy |
+| `REBALANCE_RETRY_MS` | `5000` | Delay between retries when a new owner is not reachable yet |
+| `REBALANCE_MAX_ATTEMPTS` | `3` | Maximum rebalance attempts for an unresolved live target |
+| `REBALANCE_BATCH_SIZE` | `256` | Mailbox rows copied per batch during a rebalance |
 | `CLIENT_SEEDS` | `SERVER_HOST:SERVER_PORT` | Comma-separated membership registry seeds (`host:port`) |
 | `SERVER_PORT` | `1099` | Client fallback seed registry port |
 | `CONNECT_TIMEOUT_MS` | `30000` | How long the client retries seeds during initial connect |
@@ -190,10 +207,13 @@ JDBC driver is declared in `server/build.gradle.kts`.
 
 ## Current limitations
 
-- Mailbox data is not replicated. If a server dies, its local mailbox data is
-  unavailable.
-- Ring changes can move a mailbox key to a new owner without migrating existing
-  data.
+- Mailbox data is replicated to the current owners, but a scale-up copy does
+  not delete the old replicas. Storage therefore keeps duplicate copies.
+- Scaling down is not supported. A removed server stays `DEAD` on the ring and
+  keeps its hash ranges.
+- Server identity is `host:gossipPort`. A restart that gets a different IP is a
+  new ring member, so stable hosts or `SERVER_INDEX` are required for the
+  "dead server returns with the same identity" assumption.
 - If the server holding the client's current membership stub dies,
   `renewConnection()` retries three times and then reconnects through the
   configured seeds.

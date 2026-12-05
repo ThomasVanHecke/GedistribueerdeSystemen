@@ -12,10 +12,13 @@ import dev.distributedsystems.bulletinboard.api.SingleHashedLocation;
 import java.math.BigInteger;
 import java.rmi.RemoteException;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Public client-facing chat service. It routes each operation to the mailbox
@@ -35,11 +38,29 @@ public class ChatService implements IChatService {
     private record Hint(DoubleHashedLocation location, EncryptedPayload payload) {}
 
     private static final int DEFAULT_HINT_REPLAY_INTERVAL_MS = 60_000;
+    private static final int DEFAULT_REBALANCE_DELAY_MS = 3_000;
+    private static final int DEFAULT_REBALANCE_RETRY_MS = 5_000;
+    private static final int DEFAULT_REBALANCE_MAX_ATTEMPTS = 3;
+    private static final int DEFAULT_REBALANCE_BATCH_SIZE = 256;
 
     private final ConcurrentMap<String, ConcurrentLinkedQueue<Hint>> hints = new ConcurrentHashMap<>();
     private final AtomicBoolean hintReplayStarted = new AtomicBoolean();
     private final ScheduledExecutorService hintReplayer = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread thread = new Thread(r, "hint-replayer");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    // Scale-up rebalancing. When a brand-new server identity joins the ring,
+    // the current owners of each key copy it to that new identity. This is
+    // copy-only: no mailbox entry is ever deleted by this job. Targets stay
+    // pending until every local copy has been delivered, so a node that was
+    // unreachable during the first attempt is retried when it comes back.
+    private final Set<String> rebalanceTargets = ConcurrentHashMap.newKeySet();
+    private final AtomicBoolean rebalanceScheduled = new AtomicBoolean();
+    private final AtomicInteger rebalanceAttempts = new AtomicInteger();
+    private final ScheduledExecutorService rebalancer = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread thread = new Thread(r, "rebalance-worker");
         thread.setDaemon(true);
         return thread;
     });
@@ -92,6 +113,161 @@ public class ChatService implements IChatService {
         if (!this.hintReplayStarted.compareAndSet(true, false)) return;
         this.hintReplayer.shutdownNow();
         System.out.println("[hints] hint replayer stopped");
+    }
+
+    /**
+     * Adds the given newly joined server IDs as migration targets and
+     * schedules a copy-only rebalance. Called by the server when gossip
+     * discovers a brand-new member. Coalesces bursts of membership events into
+     * one job and retries when peer stubs are not resolved yet.
+     */
+    void triggerRebalance(Set<String> addedTargets) {
+        if (addedTargets != null && !addedTargets.isEmpty()) {
+            this.rebalanceTargets.addAll(addedTargets);
+        }
+        if (this.rebalanceTargets.isEmpty()) return;
+
+        this.rebalanceAttempts.set(0);
+        scheduleRebalance(Math.max(0, Env.getInt("REBALANCE_DELAY_MS", DEFAULT_REBALANCE_DELAY_MS)));
+    }
+
+    boolean hasPendingRebalance() {
+        return !this.rebalanceTargets.isEmpty();
+    }
+
+    void stopRebalance() {
+        this.rebalancer.shutdownNow();
+    }
+
+    private void scheduleRebalance(long delayMs) {
+        if (!this.rebalanceScheduled.compareAndSet(false, true)) return;
+
+        try {
+            this.rebalancer.schedule(
+                    () -> {
+                        this.rebalanceScheduled.set(false);
+
+                        boolean retry;
+                        try {
+                            retry = rebalanceOnce();
+                        } catch (RuntimeException e) {
+                            System.err.println("[rebalance] tick failed: " + e);
+                            e.printStackTrace();
+                            retry = true;
+                        }
+
+                        int maxAttempts =
+                                Math.max(1, Env.getInt("REBALANCE_MAX_ATTEMPTS", DEFAULT_REBALANCE_MAX_ATTEMPTS));
+                        if (!retry) return;
+
+                        if (this.rebalanceAttempts.incrementAndGet() < maxAttempts) {
+                            scheduleRebalance(
+                                    Math.max(0, Env.getInt("REBALANCE_RETRY_MS", DEFAULT_REBALANCE_RETRY_MS)));
+                        } else {
+                            System.err.println("[rebalance] giving up after " + maxAttempts + " attempt(s)");
+                        }
+                    },
+                    delayMs,
+                    TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException e) {
+            this.rebalanceScheduled.set(false);
+        }
+    }
+
+    /**
+     * Scans the local mailbox in batches and copies entries to the newly
+     * joined targets that now own them. Only current owners push: a replica
+     * that lost ownership is left untouched instead of overwriting a newer
+     * value on the new owners. This still covers 1 -> 2 and 2 -> 3 growth,
+     * because the old owner is always in the new owner set.
+     *
+     * @return {@code true} when some live target could not be reached yet and
+     *         a retry is useful.
+     */
+    private boolean rebalanceOnce() {
+        PeerDirectory peers = this.directory;
+        Mailbox local = this.mailbox;
+        if (peers == null || local == null) return false;
+
+        Set<String> targets = Set.copyOf(this.rebalanceTargets);
+        if (targets.isEmpty()) return false;
+
+        List<ServerInfo> servers = peers.servers();
+        if (servers == null || servers.isEmpty()) return false;
+
+        ConsistentHashRing ring = new ConsistentHashRing(servers);
+        String selfId = peers.self().id();
+        int batchSize = Math.max(1, Env.getInt("REBALANCE_BATCH_SIZE", DEFAULT_REBALANCE_BATCH_SIZE));
+
+        long scanned = 0;
+        long owned = 0;
+        long copied = 0;
+        boolean retry = false;
+        Set<String> failedTargets = new HashSet<>();
+        byte[] cursor = null;
+
+        while (true) {
+            List<Mailbox.Entry> batch = local.entriesAfter(cursor, batchSize);
+            if (batch.isEmpty()) break;
+
+            for (Mailbox.Entry entry : batch) {
+                scanned++;
+
+                List<ServerInfo> owners = ring.owners(entry.location().asUnsigned(), REPLICATION_FACTOR);
+                boolean selfOwns = false;
+                for (ServerInfo owner : owners) {
+                    if (owner.id().equals(selfId)) {
+                        selfOwns = true;
+                        break;
+                    }
+                }
+                if (!selfOwns) continue;
+                owned++;
+
+                for (ServerInfo owner : owners) {
+                    if (owner.id().equals(selfId)) continue;
+                    if (!targets.contains(owner.id())) continue;
+
+                    // Dead peers stay on the ring and keep their copy. The
+                    // target remains pending so it is retried if it returns.
+                    if (!peers.isAlive(owner.id())) {
+                        failedTargets.add(owner.id());
+                        continue;
+                    }
+
+                    IChatStorage storage = peers.storageFor(owner);
+                    if (storage == null) {
+                        failedTargets.add(owner.id());
+                        retry = true;
+                        continue;
+                    }
+
+                    try {
+                        storage.putLocal(entry.location(), entry.payload());
+                        copied++;
+                    } catch (RemoteException | DataSourceException e) {
+                        failedTargets.add(owner.id());
+                        retry = true;
+                        System.err.println("[rebalance] failed to copy @"
+                                + entry.location().asUnsigned() + " to " + owner.id() + ": " + e.getMessage());
+                    }
+                }
+            }
+
+            cursor = batch.get(batch.size() - 1).location().getHash();
+            if (batch.size() < batchSize) break;
+        }
+
+        // Drop targets this server has finished with; keep any that could not
+        // be reached. A newly added target survives because it is not in the
+        // snapshot taken above.
+        this.rebalanceTargets.removeAll(targets);
+        this.rebalanceTargets.addAll(failedTargets);
+
+        System.out.println("[rebalance] scanned " + scanned + " local entrie(s), owned " + owned
+                + ", copied " + copied + " replica(s), pending target(s) " + this.rebalanceTargets
+                + (retry ? ", retry scheduled" : ""));
+        return retry;
     }
 
     private void replayHintsSafely() {
