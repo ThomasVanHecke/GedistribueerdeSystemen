@@ -1,17 +1,6 @@
 package dev.distributedsystems.bulletinboard.client;
 
-import dev.distributedsystems.bulletinboard.api.DataSourceException;
-import dev.distributedsystems.bulletinboard.api.DoubleHashedLocation;
-import dev.distributedsystems.bulletinboard.api.EncryptedPayload;
-import dev.distributedsystems.bulletinboard.api.EncryptionCodec;
-import dev.distributedsystems.bulletinboard.api.Env;
-import dev.distributedsystems.bulletinboard.api.IChatService;
-import dev.distributedsystems.bulletinboard.api.IMembership;
-import dev.distributedsystems.bulletinboard.api.Location;
-import dev.distributedsystems.bulletinboard.api.LocationEmptyException;
-import dev.distributedsystems.bulletinboard.api.Message;
-import dev.distributedsystems.bulletinboard.api.ServerInfo;
-import dev.distributedsystems.bulletinboard.api.SingleHashedLocation;
+import dev.distributedsystems.bulletinboard.api.*;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -28,12 +17,14 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
@@ -60,6 +51,17 @@ public class ChatClient {
 
     private record Connection(IMembership membership, ServerInfo server, IChatService chatService) {}
 
+    // interface specifieke input provider -> GUI en console geven eigen implementatie
+    @FunctionalInterface
+    public interface InputHandler {
+        String requestInput(String prompt) throws Exception;
+    }
+
+    @FunctionalInterface
+    public interface ContactSetupHandler {
+        String requestPeerSeed(String contactName, String contactKey, String ownWriteSeed) throws Exception;
+    }
+
     private static final List<String> WITTY_SENTENCES = List.of(
             "I would agree with you, but then we'd both be wrong.",
             "I'm not lazy, I'm on energy-saving mode.",
@@ -84,14 +86,27 @@ public class ChatClient {
         return thread;
     });
 
+    private volatile Consumer<String> messageHandler = System.out::println;
+
     private volatile Connection connection;
 
+    private volatile InputHandler inputHandler = this::readLine;
+    private volatile ContactSetupHandler contactSetupHandler;
+
     public ChatClient() throws Exception {
+        this(true);
+    }
+
+    public ChatClient(boolean connectImmediately) throws Exception {
         this.in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         this.random = createLocationRandom();
         this.seeds = parseSeeds();
-        connect();
+
+        if (connectImmediately) {
+            connect();
+        }
     }
+
     /**
      * The location RNG can be made reproducible per client with
      * {@code CLIENT_<profile>_SECURE_RANDOM_SEED} or the global
@@ -163,29 +178,37 @@ public class ChatClient {
 
                 IChatService chatService = lookupChatService(server);
                 this.connection = new Connection(current.membership(), server, chatService);
-                System.out.println("[client] renewed connection to " + server.id() + " at " + server.host() + ":"
+                messageHandler.accept("[client] renewed connection to " + server.id() + " at " + server.host() + ":"
                         + server.registryPort());
                 return;
             } catch (Exception e) {
                 lastFailure = e;
-                Thread.sleep(1000);
+                if (attempt < 2) Thread.sleep(1000);
             }
         }
 
         try {
             reconnect();
         } catch (Exception e) {
-            throw new IllegalStateException("could not renew or reconnect", lastFailure != null ? lastFailure : e);
+            throw new IllegalStateException("could not renew or reconnect", lastFailure);
         }
+    }
+
+    ChallengeResponse solveChallenge(DoubleHashedLocation location, EncryptedPayload payload) throws RemoteException {
+        IChatService srv = this.connection.chatService();
+        Challenge c = srv.getChallenge(new ChallengeRequest(payload.length(), payload.getHash(), location));
+        return c.solve(payload);
     }
 
     public void put(DoubleHashedLocation location, EncryptedPayload payload)
             throws RemoteException, DataSourceException {
         try {
-            this.connection.chatService().put(location, payload);
+            ChallengeResponse resp = solveChallenge(location, payload);
+            this.connection.chatService().put(resp);
         } catch (RemoteException firstFailure) {
             renewAfterFailure(firstFailure);
-            this.connection.chatService().put(location, payload);
+            ChallengeResponse resp = solveChallenge(location, payload);
+            this.connection.chatService().put(resp);
         }
     }
 
@@ -214,14 +237,14 @@ public class ChatClient {
     public void manual() throws Exception {
         loadPreconfiguredContact();
         startPollerOnce();
-        System.out.println("[client] manual mode; type /help for commands");
+        messageHandler.accept("[client] manual mode; type /help for commands");
 
         while (true) {
             String line;
             try {
                 line = readLine("> ");
             } catch (IOException e) {
-                System.out.println("[client] input closed");
+                messageHandler.accept("[client] input closed");
                 return;
             }
             if (line.isBlank()) {
@@ -240,10 +263,10 @@ public class ChatClient {
                     case "/send" -> handleSend(rest);
                     case "/contacts" -> printContacts();
                     case "/help" -> printHelp();
-                    default -> System.out.println("unknown command: " + command);
+                    default -> messageHandler.accept("unknown command: " + command);
                 }
             } catch (Exception e) {
-                System.out.println("[" + command + "] " + e.getMessage());
+                messageHandler.accept("[" + command + "] " + e.getMessage());
             }
         }
     }
@@ -255,7 +278,7 @@ public class ChatClient {
         long intervalMs = Env.getInt("SIMULATE_INTERVAL_MS", 3_000);
         String self = selfName();
         boolean warned = false;
-        System.out.println("[simulate] " + self + " starting");
+        messageHandler.accept("[simulate] " + self + " starting");
 
         while (true) {
             List<Map.Entry<String, Contact>> ready = contacts.entrySet().stream()
@@ -263,7 +286,7 @@ public class ChatClient {
                     .toList();
             if (ready.isEmpty()) {
                 if (!warned) {
-                    System.out.println("[simulate] waiting for a confirmed contact");
+                    messageHandler.accept("[simulate] waiting for a confirmed contact");
                     warned = true;
                 }
                 Thread.sleep(500);
@@ -276,10 +299,54 @@ public class ChatClient {
             try {
                 sendMessage(target.getKey(), sentence);
             } catch (Exception e) {
-                System.out.println("[simulate] send failed: " + e);
+                messageHandler.accept("[simulate] send failed: " + e);
             }
             Thread.sleep(intervalMs);
         }
+    }
+
+    public void GUIconnect() throws Exception {
+        connect();
+        loadPreconfiguredContact();
+        startPollerOnce();
+    }
+
+    public void GUISendMessage(String message) {
+        if (message.isBlank()) {
+            return;
+        }
+
+        String[] parts = message.split("\\s+", 2);
+        String command = parts[0];
+        String rest = parts.length > 1 ? parts[1] : "";
+        try {
+            switch (command) {
+                case "/quit", "/exit" -> shutdown();
+                case "/add_contact" -> handleAddContact(rest);
+                case "/send" -> handleSend(rest);
+                case "/contacts" -> printContacts();
+                case "/help" -> printHelp();
+                default -> messageHandler.accept("unknown command: " + command);
+            }
+        } catch (Exception e) {
+            messageHandler.accept("[" + command + "] " + e.getMessage());
+        }
+    }
+
+    public void setMessageHandler(Consumer<String> handler) {
+        messageHandler = Objects.requireNonNull(handler);
+    }
+
+    public void setInputHandler(InputHandler handler) {
+        this.inputHandler = Objects.requireNonNull(handler);
+    }
+
+    public void setContactSetupHandler(ContactSetupHandler handler) {
+        this.contactSetupHandler = Objects.requireNonNull(handler);
+    }
+
+    private void shutdown() {
+        System.exit(0);
     }
 
     private void handleAddContact(String rest) throws Exception {
@@ -287,7 +354,7 @@ public class ChatClient {
         switch (args.length) {
             case 1 -> addContactInitiator(args[0]);
             case 3 -> addContactJoiner(args[0], args[1], args[2]);
-            default -> System.out.println("usage: /add_contact <name> | /add_contact <name> <key-hex> <seed-hex>");
+            default -> messageHandler.accept("usage: /add_contact <name> | /add_contact <name> <key-hex> <seed-hex>");
         }
     }
 
@@ -299,21 +366,31 @@ public class ChatClient {
         SecretKey key = keyGen.generateKey();
 
         Location ownSeed = Location.random(random);
-        System.out.println("CONTACT_KEY=" + HexFormat.of().formatHex(key.getEncoded()));
-        System.out.println("WRITE_SEED=" + ownSeed.toHex());
 
-        String peerSeedHex = readLine("Paste " + name + " WRITE_SEED: ");
-        Location peerSeed;
-        try {
-            peerSeed = Location.fromHex(peerSeedHex);
-        } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("invalid WRITE_SEED (expected 64 hex chars)");
+        String keyHex = HexFormat.of().formatHex(key.getEncoded());
+        String ownSeedHex = ownSeed.toHex();
+
+        String peerSeedHex;
+
+        if (contactSetupHandler != null) {
+            peerSeedHex = contactSetupHandler.requestPeerSeed(name, keyHex, ownSeedHex);
+        } else {
+            messageHandler.accept("CONTACT_KEY=" + keyHex);
+            messageHandler.accept("WRITE_SEED=" + ownSeedHex);
+            peerSeedHex = readLine("Paste " + name + " WRITE_SEED: ");
         }
+
+        if (peerSeedHex == null || peerSeedHex.isBlank()) {
+            messageHandler.accept("[contact] add-contact cancelled");
+            return;
+        }
+
+        Location peerSeed = Location.fromHex(peerSeedHex.trim());
 
         contacts.put(name, new Contact(key, ownSeed, peerSeed, true));
         sendHello(name);
         scheduleTimeout(name);
-        System.out.println("[contact] HELLO sent to " + name + "; waiting for ACK");
+        messageHandler.accept("[contact] HELLO sent to " + name + "; waiting for ACK");
     }
 
     private void addContactJoiner(String name, String keyHex, String seedHex) throws Exception {
@@ -322,18 +399,18 @@ public class ChatClient {
         Location peerSeed = Location.fromHex(seedHex);
         Location ownSeed = Location.random(random);
 
-        System.out.println("WRITE_SEED=" + ownSeed.toHex());
-        System.out.println("[contact] give this WRITE_SEED to " + name);
+        messageHandler.accept("WRITE_SEED=" + ownSeed.toHex());
+        messageHandler.accept("[contact] give this WRITE_SEED to " + name);
 
         contacts.put(name, new Contact(key, ownSeed, peerSeed, false));
         scheduleTimeout(name);
-        System.out.println("[contact] waiting for HELLO from " + name);
+        messageHandler.accept("[contact] waiting for HELLO from " + name);
     }
 
     private void handleSend(String rest) throws Exception {
         String[] args = rest.split("\\s+", 2);
         if (args.length < 2 || args[0].isBlank() || args[1].isBlank()) {
-            System.out.println("usage: /send <name> <message>");
+            messageHandler.accept("usage: /send <name> <message>");
             return;
         }
         sendMessage(args[0], args[1]);
@@ -341,26 +418,28 @@ public class ChatClient {
 
     private void printContacts() {
         if (contacts.isEmpty()) {
-            System.out.println("[contacts] none");
+            messageHandler.accept("[contacts] none");
             return;
         }
         contacts.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> {
             Contact contact = entry.getValue();
-            System.out.printf(
-                    "[contacts] %s ready=%s seed=%s peerSeed=%s%n",
+            messageHandler.accept(String.format(
+                    "[contacts] %s ready=%s seed=%s peerSeed=%s",
                     entry.getKey(),
                     contact.canCommunicate(),
                     contact.seed().toHex().substring(0, 8),
-                    contact.peerSeed().toHex().substring(0, 8));
+                    contact.peerSeed().toHex().substring(0, 8)));
         });
     }
 
     private void printHelp() {
-        System.out.println("/add_contact <name>                  start a handshake and print key/seed");
-        System.out.println("/add_contact <name> <key> <seed>     join with the peer's key and seed");
-        System.out.println("/send <name> <message>               send an encrypted message");
-        System.out.println("/contacts                            list contacts and handshake state");
-        System.out.println("/quit                                exit");
+        messageHandler.accept("""
+                /add_contact <name>                  start a handshake and print key/seed
+                /add_contact <name> <key> <seed>     join with the peer's key and seed
+                /send <name> <message>               send an encrypted message
+                /contacts                            list contacts and handshake state
+                /quit                                exit
+                """);
     }
 
     private void loadPreconfiguredContact() {
@@ -378,7 +457,7 @@ public class ChatClient {
         boolean initiator = Boolean.parseBoolean(Env.get(prefix + "INITIATOR", "false"));
 
         if (contactName.isEmpty() || keyHex.isEmpty() || writeSeedHex.isEmpty() || peerSeedHex.isEmpty()) {
-            System.out.println("[contact] incomplete " + prefix + " configuration; no preconfigured contact");
+            messageHandler.accept("[contact] incomplete " + prefix + " configuration; no preconfigured contact");
             return;
         }
 
@@ -388,13 +467,13 @@ public class ChatClient {
             Location peerSeed = Location.fromHex(peerSeedHex);
             contacts.put(contactName, new Contact(key, writeSeed, peerSeed, initiator));
             scheduleTimeout(contactName);
-            System.out.println(
+            messageHandler.accept(
                     "[contact] preconfigured " + self + " -> " + contactName + " (initiator=" + initiator + ")");
             if (initiator) {
                 sendHello(contactName);
             }
         } catch (Exception e) {
-            System.out.println("[contact] cannot load " + prefix + " configuration: " + e.getMessage());
+            messageHandler.accept("[contact] cannot load " + prefix + " configuration: " + e.getMessage());
         }
     }
 
@@ -444,7 +523,7 @@ public class ChatClient {
         Message message = Message.fromString(text, next);
         put(contact.seed().toDoubleHashedLocation(), codec(contact).encrypt(message));
         contact.setSeed(next);
-        System.out.println("[chat] " + selfName() + " -> " + name + ": " + text);
+        messageHandler.accept("[chat] " + selfName() + " -> " + name + ": " + text);
     }
 
     private EncryptionCodec<Message> codec(Contact contact) {
@@ -485,20 +564,20 @@ public class ChatClient {
                     }
                     contact.setPeerSeed(next);
                     contact.setCanCommunicate(true);
-                    System.out.println("[contact] " + name + " is ready");
+                    messageHandler.accept("[contact] " + name + " is ready");
                     return;
                 }
                 contact.setPeerSeed(next);
-                System.out.println("[contact " + name + "] unexpected handshake message: " + text);
+                messageHandler.accept("[contact " + name + "] unexpected handshake message: " + text);
                 return;
             }
 
             contact.setPeerSeed(next);
-            System.out.println("[" + name + "] " + text);
+            messageHandler.accept("[" + name + "] " + text);
         } catch (LocationEmptyException ignored) {
             // No message at this location yet.
         } catch (Exception e) {
-            System.out.println("[contact " + name + "] poll failed: " + e);
+            messageHandler.accept("[contact " + name + "] poll failed: " + e);
         }
     }
 
@@ -514,16 +593,16 @@ public class ChatClient {
         }
 
         if (!contact.initiator()) {
-            System.out.println("[contact] handshake with " + name + " timed out");
+            messageHandler.accept("[contact] handshake with " + name + " timed out");
             return;
         }
 
-        System.out.println("[contact] handshake with " + name + " timed out; resending HELLO");
+        messageHandler.accept("[contact] handshake with " + name + " timed out; resending HELLO");
         try {
             sendHello(name);
-            System.out.println("[contact] HELLO resent to " + name);
+            messageHandler.accept("[contact] HELLO resent to " + name);
         } catch (Exception e) {
-            System.out.println("[contact] HELLO retry to " + name + " failed: " + e);
+            messageHandler.accept("[contact] HELLO retry to " + name + " failed: " + e);
         }
 
         if (!contact.canCommunicate()) {
@@ -540,10 +619,12 @@ public class ChatClient {
         }
     }
 
-    private String chooseAlgorithm() throws IOException {
-        System.out.println("Choose a symmetric encryption algorithm: (default: 1)");
-        System.out.println("[1] AES");
-        String choice = readLine("> ");
+    private String chooseAlgorithm() throws Exception {
+        String choice = requestInput("""
+                Choose a symmetric encryption algorithm: (default: 1)
+                [1] AES
+                >\s""");
+        if (choice == null) throw new IllegalArgumentException("cancelled");
         if (choice.isBlank() || "1".equals(choice)) {
             return "AES";
         }
@@ -572,6 +653,14 @@ public class ChatClient {
         return Env.get("CLIENT_" + profile + "_NAME", profile);
     }
 
+    private String requestInput(String prompt) throws Exception {
+        InputHandler handler = inputHandler;
+        if (handler == null) {
+            throw new IllegalStateException("input handler is not configured");
+        }
+        return handler.requestInput(prompt);
+    }
+
     private String readLine(String prompt) throws IOException {
         System.out.print(prompt);
         String line = in.readLine();
@@ -593,7 +682,7 @@ public class ChatClient {
     private Connection resolveConnection(IMembership membership) throws Exception {
         ServerInfo server = membership.getServer();
         IChatService chatService = lookupChatService(server);
-        System.out.println(
+        messageHandler.accept(
                 "[client] connected to " + server.id() + " at " + server.host() + ":" + server.registryPort());
         return new Connection(membership, server, chatService);
     }
@@ -620,7 +709,7 @@ public class ChatClient {
         return (IChatService) registry.lookup("chatservice");
     }
 
-    private static List<InetSocketAddress> parseSeeds() {
+    private List<InetSocketAddress> parseSeeds() {
         int defaultPort = Env.getInt("SERVER_PORT", 1099);
         String configured = Env.get("CLIENT_SEEDS", "");
         List<InetSocketAddress> result = new ArrayList<>();
@@ -643,7 +732,7 @@ public class ChatClient {
                 try {
                     port = Integer.parseInt(portText);
                 } catch (NumberFormatException e) {
-                    System.out.println("[client] ignoring malformed seed '" + entry + "'");
+                    messageHandler.accept("[client] ignoring malformed seed '" + entry + "'");
                     continue;
                 }
             }
@@ -652,7 +741,7 @@ public class ChatClient {
                 host = host.substring(1, host.length() - 1);
             }
             if (host.isEmpty() || port < 1 || port > 65535) {
-                System.out.println("[client] ignoring malformed seed '" + entry + "'");
+                messageHandler.accept("[client] ignoring malformed seed '" + entry + "'");
                 continue;
             }
 
@@ -681,13 +770,13 @@ public class ChatClient {
             Message received = codec.decrypt(receivedPayload);
 
             String status = received.equals(send) ? "OK" : "FAIL";
-            System.out.println("CHAT " + status
+            messageHandler.accept("CHAT " + status
                     + " server=" + this.connection.server().id()
                     + " index=" + prevLoc.toDoubleHashedLocation().asUnsigned()
                     + " value=" + received.getMessage());
             return received.equals(send);
         } catch (Exception e) {
-            System.out.println("CHAT FAIL server="
+            messageHandler.accept("CHAT FAIL server="
                     + (this.connection == null
                             ? "none"
                             : this.connection.server().id())
