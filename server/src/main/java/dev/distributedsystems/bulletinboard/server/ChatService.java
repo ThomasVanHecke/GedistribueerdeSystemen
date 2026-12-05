@@ -197,9 +197,13 @@ public class ChatService implements IChatService {
                     putLocal(location, payload);
                     // System.out.println("[put] stored locally on self (" + owner.id() + ")");
                 } else {
-                    IChatStorage storage = peers.storageFor(owner);
-                    if (storage == null) throw new RemoteException("unavailable");
-                    storage.putLocal(location, payload);
+                    if (peers.isAlive(owner.id())) {
+                        IChatStorage storage = peers.storageFor(owner);
+                        if (storage == null) throw new RemoteException("unavailable");
+                        storage.putLocal(location, payload);
+                    } else {
+                        throw new RemoteException("peer is dead");
+                    }
                     // System.out.println("[put] stored remotely on " + owner.id());
                 }
                 successes++;
