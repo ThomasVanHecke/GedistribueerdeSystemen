@@ -14,6 +14,7 @@ import java.rmi.RemoteException;
 import java.rmi.registry.LocateRegistry;
 import java.rmi.registry.Registry;
 import java.rmi.server.UnicastRemoteObject;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -46,6 +47,7 @@ public class ChatServer implements PeerDirectory {
     private IChatStorage chatStorageStub;
     private GossipManager gossiper;
     private PeerTimeoutSocketFactory peerRmiSockets;
+    private ChallengeService challengeService;
 
     private final ConcurrentHashMap<String, PeerConnection> peerConnections = new ConcurrentHashMap<>();
     private final ScheduledExecutorService peerUpdater = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -60,6 +62,11 @@ public class ChatServer implements PeerDirectory {
     private record PeerConnection(ServerInfo info, IChatService chatService, IChatStorage storage) {}
 
     public ChatServer() throws RemoteException, SocketException {
+        SecureRandom rng = new SecureRandom();
+        byte[] serverSecret = new byte[32];
+        rng.nextBytes(serverSecret);
+        challengeService = new ChallengeService(serverSecret, 60 * 1000, 16);
+
         try {
             int serverIndex = Env.getInt("SERVER_INDEX", 0);
             if (serverIndex < 0) {
@@ -95,7 +102,7 @@ public class ChatServer implements PeerDirectory {
             this.peerRmiSockets = new PeerTimeoutSocketFactory(Env.getInt("PEER_RMI_TIMEOUT_MS", 3000));
 
             this.registry = LocateRegistry.createRegistry(registryPort);
-            this.service = new ChatService();
+            this.service = new ChatService(challengeService);
             this.chatServiceStub = (IChatService) UnicastRemoteObject.exportObject(this.service, chatStubPort);
             this.registry.rebind(CHATSERVICE_BINDING, this.chatServiceStub);
 
