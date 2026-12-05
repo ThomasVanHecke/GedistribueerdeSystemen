@@ -5,9 +5,7 @@ import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.List;
-import java.util.NavigableMap;
-import java.util.TreeMap;
+import java.util.*;
 
 /**
  * Deterministic consistent-hash ring over the current membership view.
@@ -31,6 +29,28 @@ final class ConsistentHashRing {
         var entry = ring.ceilingEntry(key);
         if (entry == null) entry = ring.firstEntry();
         return entry.getValue();
+    }
+
+    List<ServerInfo> owners(BigInteger key, int k) {
+        if (ring.isEmpty() || k <= 0) return List.of();
+
+        List<ServerInfo> result = new ArrayList<>(k);
+        Set<String> seen = new HashSet<>();
+        for (ServerInfo srv : ring.tailMap(key, true).values()) {
+            if (seen.add(srv.id())) {
+                result.add(srv);
+                if (result.size() == k) return result;
+            }
+        }
+
+        for (ServerInfo srv : ring.headMap(key, false).values()) {
+            if (seen.add(srv.id())) {
+                result.add(srv);
+                if (result.size() == k) return result;
+            }
+        }
+
+        return result;
     }
 
     private static BigInteger hash(String value) {
