@@ -37,4 +37,3 @@ val genericRootRun =
 tasks.named<JavaExec>("run") {
     onlyIf { !genericRootRun }
 }
-
