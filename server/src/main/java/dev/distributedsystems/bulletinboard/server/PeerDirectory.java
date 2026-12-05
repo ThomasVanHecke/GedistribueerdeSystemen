@@ -12,5 +12,7 @@ interface PeerDirectory {
 
     List<ServerInfo> servers();
 
+    boolean isAlive(String serverId);
+
     IChatStorage storageFor(ServerInfo server);
 }
