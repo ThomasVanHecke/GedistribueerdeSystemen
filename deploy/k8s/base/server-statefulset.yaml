@@ -29,8 +29,18 @@ spec:
         - containerPort: 1101
           name: membership
         env:
+        # Each pod needs its own reachable identity; using the shared Service
+        # name here would make every replica advertise the same ring ID.
         - name: SERVER_HOST
+          valueFrom:
+            fieldRef:
+              fieldPath: status.podIP
+        # Resolve the headless Service so pods added by a scale-up are
+        # discovered. Discovery must not point at the pod's own IP.
+        - name: SERVER_SEED_SERVICE
           value: server
+        - name: SERVER_SEED_SERVICE_PORT
+          value: "5001"
         - name: SERVER_GOSSIP_PORT
           value: "5001"
         - name: SERVER_REGISTRY_PORT
