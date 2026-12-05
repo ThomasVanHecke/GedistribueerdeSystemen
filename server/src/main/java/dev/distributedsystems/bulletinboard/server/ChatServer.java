@@ -45,6 +45,7 @@ public class ChatServer implements PeerDirectory {
     private IMembership membershipStub;
     private IChatStorage chatStorageStub;
     private GossipManager gossiper;
+    private PeerTimeoutSocketFactory peerRmiSockets;
 
     private final ConcurrentHashMap<String, PeerConnection> peerConnections = new ConcurrentHashMap<>();
     private final ScheduledExecutorService peerUpdater = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -87,6 +88,10 @@ public class ChatServer implements PeerDirectory {
             this.self = new ServerInfo(serverHost, gossipPort, registryPort);
             List<InetSocketAddress> seedServers = parseSeedServers(serverHost, seedPort);
 
+            // Internal peer RMI calls must not block on the OS TCP timeouts when
+            // a server becomes unresponsive; a failed call records a hint.
+            this.peerRmiSockets = new PeerTimeoutSocketFactory(Env.getInt("PEER_RMI_TIMEOUT_MS", 3000));
+
             this.registry = LocateRegistry.createRegistry(registryPort);
             this.service = new ChatService();
             this.chatServiceStub = (IChatService) UnicastRemoteObject.exportObject(this.service, chatStubPort);
@@ -105,7 +110,8 @@ public class ChatServer implements PeerDirectory {
             // the public registry, so clients only see chatservice and membership.
             this.peerRegistry = LocateRegistry.createRegistry(peerRegistryPort);
             this.storage = new ChatStorageService(this.service);
-            this.chatStorageStub = (IChatStorage) UnicastRemoteObject.exportObject(storage, 0);
+            this.chatStorageStub = (IChatStorage)
+                    UnicastRemoteObject.exportObject(storage, 0, this.peerRmiSockets, this.peerRmiSockets);
             this.peerRegistry.rebind(CHATSTORAGE_BINDING, this.chatStorageStub);
 
             this.service.setPeerDirectory(this);
@@ -118,7 +124,7 @@ public class ChatServer implements PeerDirectory {
                     () -> {
                         if (!this.stopped.get()) {
                             refreshSeedService();
-                            updatePeerServices(this.gossiper.getServers());
+                            updatePeerServices(this.gossiper.getAliveServers());
                         }
                     },
                     PEER_REFRESH_INTERVAL_MS,
@@ -137,6 +143,8 @@ public class ChatServer implements PeerDirectory {
 
     @Override
     public List<ServerInfo> servers() {
+        // Ring membership: includes DEAD peers on purpose so their hash ranges
+        // (and the hints written for them) stay stable until they return.
         return this.gossiper.getServers();
     }
 
@@ -144,6 +152,11 @@ public class ChatServer implements PeerDirectory {
     public IChatStorage storageFor(ServerInfo server) {
         PeerConnection connection = this.peerConnections.get(server.id());
         return connection == null ? null : connection.storage();
+    }
+
+    @Override
+    public boolean isAlive(String serverId) {
+        return this.gossiper.isAlive(serverId);
     }
 
     /**
@@ -280,10 +293,12 @@ public class ChatServer implements PeerDirectory {
         mailbox = new Mailbox(Env.get("MAILBOX_DB", "mailbox-" + safeId + ".db"));
         this.service.setMailbox(mailbox);
         this.gossiper.start();
+        this.service.startHintReplay();
     }
 
     /**
-     * Returns the current gossip membership view.
+     * Returns the current gossip ring membership, including peers that are
+     * currently DEAD but still own their hash ranges.
      */
     public List<ServerInfo> getServers() {
         return this.gossiper.getServers();
@@ -325,15 +340,17 @@ public class ChatServer implements PeerDirectory {
             // if (current != null && current.info().equals(info)) continue;
 
             try {
-                Registry remoteRegistry = LocateRegistry.getRegistry(info.host(), info.registryPort());
+                Registry remoteRegistry =
+                        LocateRegistry.getRegistry(info.host(), info.registryPort(), this.peerRmiSockets);
                 IChatService chatService = (IChatService) remoteRegistry.lookup(CHATSERVICE_BINDING);
 
-                Registry remoteStorageRegistry = LocateRegistry.getRegistry(info.host(), storageRegistryPort);
+                Registry remoteStorageRegistry =
+                        LocateRegistry.getRegistry(info.host(), storageRegistryPort, this.peerRmiSockets);
                 IChatStorage storage = (IChatStorage) remoteStorageRegistry.lookup(CHATSTORAGE_BINDING);
 
                 this.peerConnections.put(info.id(), new PeerConnection(info, chatService, storage));
-                System.out.println(
-                        "[server] resolved peer " + info.id() + " at " + info.host() + ":" + info.registryPort());
+                // System.out.println(
+                //        "[server] resolved peer " + info.id() + " at " + info.host() + ":" + info.registryPort());
             } catch (Exception e) {
                 if (current != null) this.peerConnections.remove(info.id(), current);
                 System.out.println("[server] unable to resolve peer " + info.id() + ": " + e.getMessage());
@@ -349,6 +366,9 @@ public class ChatServer implements PeerDirectory {
     public void stop() {
         if (!this.stopped.compareAndSet(false, true)) return;
 
+        if (this.service != null) {
+            this.service.stopHintReplay();
+        }
         if (this.gossiper != null) {
             this.gossiper.stop();
         }

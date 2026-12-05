@@ -25,7 +25,6 @@ import java.util.function.Consumer;
 public class GossipManager {
     private static final long GOSSIP_INTERVAL_MS = 1000;
     private static final long FAIL_TIMEOUT_MS = 5000;
-    private static final long CLEANUP_TIMEOUT_MS = 10000;
     private static final int MAX_PAYLOAD_BYTES = 4096;
     private static final char FIELD_SEPARATOR = ';';
     private static final String RECORD_SEPARATOR = "\n";
@@ -166,14 +165,25 @@ public class GossipManager {
         scheduler.scheduleAtFixedRate(this::gossipTick, 0, GOSSIP_INTERVAL_MS, TimeUnit.MILLISECONDS);
     }
 
-    /**
-     * Returns a sorted snapshot of servers that have actually introduced
-     * themselves through gossip, including this server.
-     */
     public List<ServerInfo> getServers() {
+        return snapshot(false);
+    }
+
+    public List<ServerInfo> getAliveServers() {
+        return snapshot(true);
+    }
+
+    public boolean isAlive(String serverId) {
+        if (serverId == null) return false;
+        ServerState state = this.membership.get(serverId);
+        return state != null && state.isAlive();
+    }
+
+    private List<ServerInfo> snapshot(boolean aliveOnly) {
         List<ServerInfo> servers = new ArrayList<>();
         for (ServerState state : this.membership.values()) {
-            if (state.isAlive() && state.isDiscovered() && state.info().registryPort() > 0) {
+            if (aliveOnly && !state.isAlive()) continue;
+            if (state.isDiscovered() && state.info().registryPort() > 0) {
                 servers.add(state.info());
             }
         }
@@ -189,13 +199,13 @@ public class GossipManager {
     public void onMembershipChange(Consumer<List<ServerInfo>> listener) {
         if (listener == null) return;
         this.membershipListeners.add(listener);
-        listener.accept(getServers());
+        listener.accept(getAliveServers());
     }
 
     private void notifyMembershipChanged() {
         if (this.membershipListeners.isEmpty()) return;
 
-        List<ServerInfo> snapshot = getServers();
+        List<ServerInfo> snapshot = getAliveServers();
         for (Consumer<List<ServerInfo>> listener : this.membershipListeners) {
             try {
                 listener.accept(snapshot);
@@ -211,29 +221,24 @@ public class GossipManager {
 
             this.selfState.beat(now);
 
+            // Dead peers intentionally stay in membership and on the ring. Only
+            // their liveness status changes, so hinted handoffs can be replayed
+            // when they come back. A restarted peer replaces its entry through a
+            // newer incarnation instead of being removed here.
             boolean membershipChanged = false;
-            List<Map.Entry<String, ServerState>> expired = new ArrayList<>();
             for (Map.Entry<String, ServerState> entry : this.membership.entrySet()) {
                 String serverId = entry.getKey();
                 if (serverId.equals(this.selfId)) continue;
 
                 ServerState state = entry.getValue();
                 long age = now - state.lastUpdated();
-                boolean isSeed = this.seedIds.contains(serverId);
-                if (age > CLEANUP_TIMEOUT_MS && !isSeed) {
-                    expired.add(entry);
-                    membershipChanged = true;
-                    System.out.printf("[%s] Removed expired peer: %s%n", this.selfId, serverId);
-                } else if (age > FAIL_TIMEOUT_MS && state.isAlive()) {
+                if (age > FAIL_TIMEOUT_MS && state.isAlive()) {
                     state.markDead();
                     if (state.isDiscovered()) {
                         membershipChanged = true;
-                        System.out.printf("[%s] Marked peer DEAD: %s%n", this.selfId, serverId);
+                        System.out.printf("[%s] Marked peer DEAD (kept on ring): %s%n", this.selfId, serverId);
                     }
                 }
-            }
-            for (Map.Entry<String, ServerState> entry : expired) {
-                this.membership.remove(entry.getKey(), entry.getValue());
             }
             if (membershipChanged) notifyMembershipChanged();
 
@@ -285,8 +290,12 @@ public class GossipManager {
         ByteArrayOutputStream payload = new ByteArrayOutputStream(MAX_PAYLOAD_BYTES);
         appendGossipRecord(payload, this.selfState);
 
+        // Dead peers are gossiped as well (with their last known incarnation and
+        // heartbeat) so every server keeps the same ring. Otherwise a node that
+        // joins after a peer died would compute a different ring. Seeds that
+        // have never responded are not part of the ring yet and are skipped.
         for (ServerState state : this.membership.values()) {
-            if (state == this.selfState || !state.isAlive()) continue;
+            if (state == this.selfState || !state.isDiscovered()) continue;
             appendGossipRecord(payload, state);
         }
 

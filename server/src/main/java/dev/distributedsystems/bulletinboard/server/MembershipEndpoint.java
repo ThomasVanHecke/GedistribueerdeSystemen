@@ -25,7 +25,7 @@ final class MembershipEndpoint implements IMembership {
         if (Boolean.parseBoolean(Env.get("MEMBERSHIP_RETURN_SELF", "false"))) {
             return this.self;
         }
-        List<ServerInfo> servers = gossip.getServers();
+        List<ServerInfo> servers = gossip.getAliveServers();
         if (servers.isEmpty()) {
             throw new RemoteException("no servers available");
         }

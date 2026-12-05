@@ -3,6 +3,7 @@ package dev.distributedsystems.bulletinboard.server;
 import dev.distributedsystems.bulletinboard.api.DataSourceException;
 import dev.distributedsystems.bulletinboard.api.DoubleHashedLocation;
 import dev.distributedsystems.bulletinboard.api.EncryptedPayload;
+import dev.distributedsystems.bulletinboard.api.Env;
 import dev.distributedsystems.bulletinboard.api.IChatService;
 import dev.distributedsystems.bulletinboard.api.IChatStorage;
 import dev.distributedsystems.bulletinboard.api.LocationEmptyException;
@@ -10,8 +11,11 @@ import dev.distributedsystems.bulletinboard.api.ServerInfo;
 import dev.distributedsystems.bulletinboard.api.SingleHashedLocation;
 import java.math.BigInteger;
 import java.rmi.RemoteException;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Public client-facing chat service. It routes each operation to the mailbox
@@ -30,11 +34,25 @@ public class ChatService implements IChatService {
 
     private record Hint(DoubleHashedLocation location, EncryptedPayload payload) {}
 
+    private static final int DEFAULT_HINT_REPLAY_INTERVAL_MS = 60_000;
+
     private final ConcurrentMap<String, ConcurrentLinkedQueue<Hint>> hints = new ConcurrentHashMap<>();
-    // TODO: add a small background services that offloads them every ~1H
+    private final AtomicBoolean hintReplayStarted = new AtomicBoolean();
+    private final ScheduledExecutorService hintReplayer = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread thread = new Thread(r, "hint-replayer");
+        thread.setDaemon(true);
+        return thread;
+    });
+
     private void recordHint(String targetServerId, DoubleHashedLocation location, EncryptedPayload payload) {
-        hints.computeIfAbsent(targetServerId, k -> new ConcurrentLinkedQueue<>())
-                .add(new Hint(location, payload));
+        // compute() keeps adding a hint and removing an empty queue for the same
+        // target mutually exclusive, so a concurrently replayed target cannot
+        // lose the hint that was just recorded.
+        this.hints.compute(targetServerId, (key, queue) -> {
+            if (queue == null) queue = new ConcurrentLinkedQueue<>();
+            queue.add(new Hint(location, payload));
+            return queue;
+        });
         System.out.println("[put] recording hint for " + targetServerId + " (offline) @ " + location.asUnsigned());
     }
 
@@ -55,6 +73,109 @@ public class ChatService implements IChatService {
         this.directory = directory;
     }
 
+    /**
+     * Starts the background task that replays hinted handoffs once their
+     * target peer is alive again. Runs every {@code HINT_REPLAY_INTERVAL_MS}
+     * (default one minute).
+     */
+    void startHintReplay() {
+        if (!this.hintReplayStarted.compareAndSet(false, true)) return;
+
+        int configured = Env.getInt("HINT_REPLAY_INTERVAL_MS", DEFAULT_HINT_REPLAY_INTERVAL_MS);
+        long interval = configured > 0 ? configured : DEFAULT_HINT_REPLAY_INTERVAL_MS;
+        System.out.println("[hints] starting hint replayer every " + interval + "ms");
+
+        this.hintReplayer.scheduleWithFixedDelay(this::replayHintsSafely, interval, interval, TimeUnit.MILLISECONDS);
+    }
+
+    void stopHintReplay() {
+        if (!this.hintReplayStarted.compareAndSet(true, false)) return;
+        this.hintReplayer.shutdownNow();
+        System.out.println("[hints] hint replayer stopped");
+    }
+
+    private void replayHintsSafely() {
+        try {
+            replayHints();
+        } catch (RuntimeException e) {
+            System.err.println("[hints] replay tick failed: " + e);
+            e.printStackTrace();
+        }
+    }
+
+    private void replayHints() {
+        PeerDirectory peers = this.directory;
+        if (peers == null) {
+            System.out.println("[hints] no peer directory available; skipping replay");
+            return;
+        }
+        if (this.hints.isEmpty()) return;
+
+        int pending = 0;
+        for (ConcurrentLinkedQueue<Hint> queue : this.hints.values()) {
+            pending += queue.size();
+        }
+        System.out.println("[hints] replay tick: " + this.hints.size() + " target(s), " + pending + " pending hint(s)");
+
+        Map<String, ServerInfo> ring = new HashMap<>();
+        for (ServerInfo server : peers.servers()) {
+            ring.put(server.id(), server);
+        }
+
+        for (Map.Entry<String, ConcurrentLinkedQueue<Hint>> entry : this.hints.entrySet()) {
+            String targetId = entry.getKey();
+            ConcurrentLinkedQueue<Hint> queue = entry.getValue();
+
+            if (queue.isEmpty()) {
+                this.hints.computeIfPresent(targetId, (id, current) -> current.isEmpty() ? null : current);
+                continue;
+            }
+
+            ServerInfo target = ring.get(targetId);
+            if (target == null) {
+                System.out.println(
+                        "[hints] peer " + targetId + " is no longer on the ring; keeping " + queue.size() + " hint(s)");
+                continue;
+            }
+
+            if (!peers.isAlive(targetId)) {
+                System.out.println("[hints] peer " + targetId + " is still DEAD; keeping " + queue.size() + " hint(s)");
+                continue;
+            }
+
+            IChatStorage storage = peers.storageFor(target);
+            if (storage == null) {
+                System.out.println("[hints] peer " + targetId + " is ALIVE but its storage stub is not resolved yet;"
+                        + " keeping " + queue.size() + " hint(s)");
+                continue;
+            }
+
+            int replayed = 0;
+            int failed = 0;
+            while (true) {
+                Hint hint = queue.peek();
+                if (hint == null) break;
+
+                try {
+                    storage.putLocal(hint.location(), hint.payload());
+                    queue.poll();
+                    replayed++;
+                    System.out.println(
+                            "[hints] replayed hint @" + hint.location().asUnsigned() + " to " + targetId);
+                } catch (RemoteException | DataSourceException e) {
+                    failed++;
+                    System.err.println("[hints] failed to replay hint @"
+                            + hint.location().asUnsigned() + " to " + targetId + ": " + e.getMessage());
+                    break;
+                }
+            }
+
+            System.out.println("[hints] peer " + targetId + ": replayed " + replayed + ", failed " + failed
+                    + ", remaining " + queue.size());
+            this.hints.computeIfPresent(targetId, (id, current) -> current.isEmpty() ? null : current);
+        }
+    }
+
     @Override
     public void put(DoubleHashedLocation location, EncryptedPayload payload)
             throws RemoteException, DataSourceException {
@@ -68,18 +189,18 @@ public class ChatService implements IChatService {
 
         int requiredWrites = Math.min(WRITE_QUORUM, owners.size());
         int successes = 0;
-        System.out.println("[put] writing to " + owners.size() + " owner(s) (quorum=" + requiredWrites + ")");
+        // System.out.println("[put] writing to " + owners.size() + " owner(s) (quorum=" + requiredWrites + ")");
 
         for (ServerInfo owner : owners) {
             try {
                 if (owner.id().equals(peers.self().id())) {
                     putLocal(location, payload);
-                    System.out.println("[put] stored locally on self (" + owner.id() + ")");
+                    // System.out.println("[put] stored locally on self (" + owner.id() + ")");
                 } else {
                     IChatStorage storage = peers.storageFor(owner);
                     if (storage == null) throw new RemoteException("unavailable");
                     storage.putLocal(location, payload);
-                    System.out.println("[put] stored remotely on " + owner.id());
+                    // System.out.println("[put] stored remotely on " + owner.id());
                 }
                 successes++;
             } catch (RemoteException e) {
@@ -91,7 +212,7 @@ public class ChatService implements IChatService {
             System.err.println("[put] write quorum not reached: " + successes + "/" + requiredWrites);
             throw new DataSourceException("Write quorum not reached: " + successes + "/" + requiredWrites);
         }
-        System.out.println("[put] completed (" + successes + "/" + owners.size() + " succeeded)");
+        // System.out.println("[put] completed (" + successes + "/" + owners.size() + " succeeded)");
     }
 
     @Override
@@ -106,7 +227,7 @@ public class ChatService implements IChatService {
         int requiredReads = Math.min(READ_QUORUM, owners.size());
         int responses = 0;
         EncryptedPayload found = null;
-        System.out.println("[get] reading from " + owners.size() + " owner(s) (quorum=" + requiredReads + ")");
+        // System.out.println("[get] reading from " + owners.size() + " owner(s) (quorum=" + requiredReads + ")");
 
         for (ServerInfo owner : owners) {
             try {
@@ -114,26 +235,31 @@ public class ChatService implements IChatService {
                 if (owner.id().equals(peers.self().id())) {
                     candidate = getLocal(location);
                 } else {
-                    IChatStorage storage = peers.storageFor(owner);
-                    if (storage == null) throw new RemoteException("unavailable");
-                    candidate = storage.getLocal(location);
+                    if (peers.isAlive(owner.id())) {
+                        IChatStorage storage = peers.storageFor(owner);
+                        if (storage == null) throw new RemoteException("unavailable");
+                        candidate = storage.getLocal(location);
+                    } else {
+                        throw new RemoteException("peer is dead");
+                    }
                 }
                 responses++;
-                System.out.println("[get] payload found on " + owner.id());
+                // System.out.println("[get] payload found on " + owner.id());
                 // TODO: add timestamps as we can overwrite locations ig
                 if (found == null) {
                     found = candidate;
                 }
             } catch (LocationEmptyException e) {
                 responses++;
-                System.out.println("[get] location empty on " + owner.id());
+                // System.out.println("[get] location empty on " + owner.id());
             } catch (RemoteException e) {
                 // Skip unresponsive node
                 System.err.println("[get] failed to reach " + owner.id() + ": " + e.getMessage());
             }
 
             if (responses >= requiredReads && found != null) {
-                System.out.println("[get] read quorum reached (" + responses + "/" + requiredReads + "), returning payload");
+                // System.out.println("[get] read quorum reached (" + responses + "/" + requiredReads + "), returning
+                // payload");
                 return found;
             }
         }
@@ -141,12 +267,13 @@ public class ChatService implements IChatService {
         if (found != null) {
             // We have found a payload but there where not enough replicas
             // just return this is best effort
-            System.err.println("[get] returning best-effort payload without full quorum (" + responses + "/" + requiredReads + ")");
+            // System.err.println("[get] returning best-effort payload without full quorum (" + responses + "/"
+            //        + requiredReads + ")");
             return found; // or if responses >= requiredReads
         }
 
         if (responses >= requiredReads) {
-            System.out.println("[get] location empty across quorum (" + responses + "/" + requiredReads + ")");
+            // System.out.println("[get] location empty across quorum (" + responses + "/" + requiredReads + ")");
             throw new LocationEmptyException();
         }
         System.err.println("[get] read quorum not reached: " + responses + "/" + requiredReads);
