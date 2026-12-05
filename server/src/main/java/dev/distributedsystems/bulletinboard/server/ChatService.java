@@ -1,13 +1,6 @@
 package dev.distributedsystems.bulletinboard.server;
 
-import dev.distributedsystems.bulletinboard.api.DataSourceException;
-import dev.distributedsystems.bulletinboard.api.DoubleHashedLocation;
-import dev.distributedsystems.bulletinboard.api.EncryptedPayload;
-import dev.distributedsystems.bulletinboard.api.IChatService;
-import dev.distributedsystems.bulletinboard.api.IChatStorage;
-import dev.distributedsystems.bulletinboard.api.LocationEmptyException;
-import dev.distributedsystems.bulletinboard.api.ServerInfo;
-import dev.distributedsystems.bulletinboard.api.SingleHashedLocation;
+import dev.distributedsystems.bulletinboard.api.*;
 import java.math.BigInteger;
 import java.rmi.RemoteException;
 import java.util.List;
@@ -24,7 +17,11 @@ public class ChatService implements IChatService {
     private volatile Mailbox mailbox;
     private volatile PeerDirectory directory;
 
-    public ChatService() {}
+    private final ChallengeService challengeService;
+
+    public ChatService(ChallengeService challengeService) {
+        this.challengeService = challengeService;
+    }
 
     /**
      * Called by the server after its local mailbox has been created.
@@ -42,8 +39,19 @@ public class ChatService implements IChatService {
     }
 
     @Override
-    public void put(DoubleHashedLocation location, EncryptedPayload payload)
-            throws RemoteException, DataSourceException {
+    public Challenge getChallenge(ChallengeRequest request) throws RemoteException {
+        return challengeService.issueChallenge(request);
+    }
+
+    @Override
+    public void put(ChallengeResponse response) throws RemoteException, DataSourceException, InvalidChallengeException {
+        if (!challengeService.verifyChallenge(response)) {
+            throw new InvalidChallengeException("Invalid challenge");
+        }
+
+        DoubleHashedLocation location = response.challenge().req().loc();
+        EncryptedPayload payload = response.payload();
+
         PeerDirectory peers = this.directory;
         ServerInfo owner = ownerFor(location.asUnsigned(), peers);
 
