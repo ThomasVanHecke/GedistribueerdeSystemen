@@ -14,6 +14,7 @@ import java.rmi.RemoteException;
 import java.rmi.registry.LocateRegistry;
 import java.rmi.registry.Registry;
 import java.rmi.server.UnicastRemoteObject;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -46,6 +47,7 @@ public class ChatServer implements PeerDirectory {
     private IChatStorage chatStorageStub;
     private GossipManager gossiper;
     private ChallengeService challengeService;
+    private PeerTimeoutSocketFactory peerRmiSockets;
 
     private final ConcurrentHashMap<String, PeerConnection> peerConnections = new ConcurrentHashMap<>();
     private final ScheduledExecutorService peerUpdater = Executors.newSingleThreadScheduledExecutor(r -> {
