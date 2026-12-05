@@ -1,17 +1,6 @@
 package dev.distributedsystems.bulletinboard.client;
 
-import dev.distributedsystems.bulletinboard.api.DataSourceException;
-import dev.distributedsystems.bulletinboard.api.DoubleHashedLocation;
-import dev.distributedsystems.bulletinboard.api.EncryptedPayload;
-import dev.distributedsystems.bulletinboard.api.EncryptionCodec;
-import dev.distributedsystems.bulletinboard.api.Env;
-import dev.distributedsystems.bulletinboard.api.IChatService;
-import dev.distributedsystems.bulletinboard.api.IMembership;
-import dev.distributedsystems.bulletinboard.api.Location;
-import dev.distributedsystems.bulletinboard.api.LocationEmptyException;
-import dev.distributedsystems.bulletinboard.api.Message;
-import dev.distributedsystems.bulletinboard.api.ServerInfo;
-import dev.distributedsystems.bulletinboard.api.SingleHashedLocation;
+import dev.distributedsystems.bulletinboard.api.*;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -205,13 +194,21 @@ public class ChatClient {
         }
     }
 
+    ChallengeResponse solveChallenge(DoubleHashedLocation location, EncryptedPayload payload) throws RemoteException {
+        IChatService srv = this.connection.chatService();
+        Challenge c = srv.getChallenge(new ChallengeRequest(payload.length(), payload.getHash(), location));
+        return c.solve(payload);
+    }
+
     public void put(DoubleHashedLocation location, EncryptedPayload payload)
             throws RemoteException, DataSourceException {
         try {
-            this.connection.chatService().put(location, payload);
+            ChallengeResponse resp = solveChallenge(location, payload);
+            this.connection.chatService().put(resp);
         } catch (RemoteException firstFailure) {
             renewAfterFailure(firstFailure);
-            this.connection.chatService().put(location, payload);
+            ChallengeResponse resp = solveChallenge(location, payload);
+            this.connection.chatService().put(resp);
         }
     }
 

@@ -7,7 +7,9 @@ import java.rmi.RemoteException;
  * IChatService
  */
 public interface IChatService extends Remote {
-    void put(DoubleHashedLocation loc, EncryptedPayload message) throws RemoteException, DataSourceException;
+    Challenge getChallenge(ChallengeRequest request) throws RemoteException;
+
+    void put(ChallengeResponse response) throws RemoteException, DataSourceException;
 
     EncryptedPayload get(SingleHashedLocation loc) throws RemoteException, LocationEmptyException, DataSourceException;
 }

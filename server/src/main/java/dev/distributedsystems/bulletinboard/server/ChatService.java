@@ -27,6 +27,7 @@ public class ChatService implements IChatService {
     private volatile Mailbox mailbox;
     private volatile PeerDirectory directory;
 
+    private final ChallengeService challengeService;
     // TODO: maybe refactor this as ENV?
     private static final int REPLICATION_FACTOR = 3;
     private static final int WRITE_QUORUM = 2;
@@ -56,7 +57,9 @@ public class ChatService implements IChatService {
         System.out.println("[put] recording hint for " + targetServerId + " (offline) @ " + location.asUnsigned());
     }
 
-    public ChatService() {}
+    public ChatService(ChallengeService challengeService) {
+        this.challengeService = challengeService;
+    }
 
     /**
      * Called by the server after its local mailbox has been created.
@@ -177,8 +180,19 @@ public class ChatService implements IChatService {
     }
 
     @Override
-    public void put(DoubleHashedLocation location, EncryptedPayload payload)
-            throws RemoteException, DataSourceException {
+    public Challenge getChallenge(ChallengeRequest request) throws RemoteException {
+        return challengeService.issueChallenge(request);
+    }
+
+    @Override
+    public void put(ChallengeResponse response) throws RemoteException, DataSourceException, InvalidChallengeException {
+        if (!challengeService.verifyChallenge(response)) {
+            throw new InvalidChallengeException("Invalid challenge");
+        }
+
+        DoubleHashedLocation location = response.challenge().req().loc();
+        EncryptedPayload payload = response.payload();
+
         PeerDirectory peers = this.directory;
         List<ServerInfo> owners = ownersFor(location.asUnsigned(), peers, REPLICATION_FACTOR);
         if (owners.isEmpty()) {
