@@ -69,19 +69,19 @@ public class ChallengeService {
         EncryptedPayload payload = response.payload();
 
         if (payload == null || payload.length() != req.payloadLength()) {
-            //System.err.println("Payload length mismatch");
+            // System.err.println("Payload length mismatch");
             return false;
         }
 
         long now = Instant.now().toEpochMilli();
         if (c.ts() > now || (now - c.ts()) > maxAgeMillis) {
-            //System.err.println("Too old or too old");
+            // System.err.println("Too old or too old");
             return false;
         }
 
         byte[] expectedHmac = computeHMAC(new Metadata(c.diff(), c.ts(), c.salt(), req));
         if (!MessageDigest.isEqual(expectedHmac, c.hmac())) {
-            //System.err.println("HMAC mismatch");
+            // System.err.println("HMAC mismatch");
             return false;
         }
 
@@ -91,13 +91,13 @@ public class ChallengeService {
                 .array();
         byte[] powHash = sha256().digest(powInput);
         if (!Util.hasLeadingZeroBits(powHash, c.diff())) {
-            //System.err.println("POW hash mismatch");
+            // System.err.println("POW hash mismatch");
             return false;
         }
 
         byte[] actualPayloadHash = payload.getHash();
         if (!MessageDigest.isEqual(actualPayloadHash, req.payloadHash())) {
-            //System.err.println("payload hash mismatch");
+            // System.err.println("payload hash mismatch");
             return false;
         }
 
