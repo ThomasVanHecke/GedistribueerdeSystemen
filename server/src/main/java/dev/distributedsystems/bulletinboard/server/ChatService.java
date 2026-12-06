@@ -1,7 +1,6 @@
 package dev.distributedsystems.bulletinboard.server;
 
 import dev.distributedsystems.bulletinboard.api.*;
-
 import java.math.BigInteger;
 import java.rmi.RemoteException;
 import java.util.HashMap;
@@ -71,6 +70,7 @@ public class ChatService implements IChatService {
     }
 
     private final ChallengeService challengeService;
+
     public ChatService(ChallengeService challengeService) {
         this.challengeService = challengeService;
     }
@@ -406,9 +406,10 @@ public class ChatService implements IChatService {
     public EncryptedPayload get(SingleHashedLocation location)
             throws RemoteException, LocationEmptyException, DataSourceException {
         PeerDirectory peers = this.directory;
-        List<ServerInfo> owners = ownersFor(location.toDoubleHashedLocation().asUnsigned(), peers, REPLICATION_FACTOR);
+        DoubleHashedLocation doubleLoc = location.toDoubleHashedLocation();
+        List<ServerInfo> owners = ownersFor(doubleLoc.asUnsigned(), peers, REPLICATION_FACTOR);
         if (owners.isEmpty()) {
-            return getLocal(location);
+            return getLocal(doubleLoc);
         }
 
         int requiredReads = Math.min(READ_QUORUM, owners.size());
@@ -420,12 +421,12 @@ public class ChatService implements IChatService {
             try {
                 EncryptedPayload candidate;
                 if (owner.id().equals(peers.self().id())) {
-                    candidate = getLocal(location);
+                    candidate = getLocal(doubleLoc);
                 } else {
                     if (peers.isAlive(owner.id())) {
                         IChatStorage storage = peers.storageFor(owner);
                         if (storage == null) throw new RemoteException("unavailable");
-                        candidate = storage.getLocal(location);
+                        candidate = storage.getLocal(doubleLoc);
                     } else {
                         throw new RemoteException("peer is dead");
                     }
@@ -471,9 +472,9 @@ public class ChatService implements IChatService {
         requireMailbox().put(location, payload);
     }
 
-    EncryptedPayload getLocal(SingleHashedLocation location)
+    EncryptedPayload getLocal(DoubleHashedLocation location)
             throws RemoteException, LocationEmptyException, DataSourceException {
-        return requireMailbox().get(location.toDoubleHashedLocation());
+        return requireMailbox().get(location);
     }
 
     private static ServerInfo ownerFor(BigInteger key, PeerDirectory directory) {

@@ -10,6 +10,6 @@ import java.rmi.RemoteException;
 public interface IChatStorage extends Remote {
     void putLocal(DoubleHashedLocation location, EncryptedPayload payload) throws RemoteException, DataSourceException;
 
-    EncryptedPayload getLocal(SingleHashedLocation location)
+    EncryptedPayload getLocal(DoubleHashedLocation location)
             throws RemoteException, LocationEmptyException, DataSourceException;
 }
