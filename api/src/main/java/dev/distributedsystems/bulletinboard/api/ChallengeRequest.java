@@ -3,11 +3,11 @@ package dev.distributedsystems.bulletinboard.api;
 import java.io.Serializable;
 import java.nio.ByteBuffer;
 
-public record ChallengeRequest(int payloadLength, byte[] payloadHash, DoubleHashedLocation loc)
+public record ChallengeRequest(int payloadLength, byte[] payloadHash, SingleHashedLocation loc)
         implements Serializable, Encodable<ChallengeRequest> {
     @Override
     public int needed() {
-        return Integer.BYTES + Integer.BYTES + payloadHash.length + Integer.BYTES + loc.doubleHash().length;
+        return Integer.BYTES + Integer.BYTES + payloadHash.length + Integer.BYTES + loc.needed();
     }
 
     @Override
@@ -15,7 +15,6 @@ public record ChallengeRequest(int payloadLength, byte[] payloadHash, DoubleHash
         buffer.putInt(payloadLength);
         buffer.putInt(payloadHash.length);
         buffer.put(payloadHash);
-        buffer.putInt(loc.doubleHash().length);
-        buffer.put(loc.doubleHash());
+        loc.encode(buffer);
     }
 }

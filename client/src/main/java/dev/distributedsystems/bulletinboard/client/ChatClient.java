@@ -194,13 +194,13 @@ public class ChatClient {
         }
     }
 
-    ChallengeResponse solveChallenge(DoubleHashedLocation location, EncryptedPayload payload) throws RemoteException {
+    ChallengeResponse solveChallenge(SingleHashedLocation location, EncryptedPayload payload) throws RemoteException {
         IChatService srv = this.connection.chatService();
         Challenge c = srv.getChallenge(new ChallengeRequest(payload.length(), payload.getHash(), location));
         return c.solve(payload);
     }
 
-    public void put(DoubleHashedLocation location, EncryptedPayload payload)
+    public void put(SingleHashedLocation location, EncryptedPayload payload)
             throws RemoteException, DataSourceException {
         try {
             ChallengeResponse resp = solveChallenge(location, payload);
@@ -495,7 +495,7 @@ public class ChatClient {
         }
 
         Message hello = Message.fromString("HELLO", next);
-        put(contact.handshakeSeed().toDoubleHashedLocation(), codec(contact).encrypt(hello));
+        put(contact.handshakeSeed().toSingleHashedLocation(), codec(contact).encrypt(hello));
         contact.setSeed(next);
     }
 
@@ -506,7 +506,7 @@ public class ChatClient {
         }
         Location next = Location.random(random);
         Message ack = Message.fromString("ACK", next);
-        put(contact.seed().toDoubleHashedLocation(), codec(contact).encrypt(ack));
+        put(contact.seed().toSingleHashedLocation(), codec(contact).encrypt(ack));
         contact.setSeed(next);
     }
 
@@ -521,7 +521,7 @@ public class ChatClient {
 
         Location next = Location.random(random);
         Message message = Message.fromString(text, next);
-        put(contact.seed().toDoubleHashedLocation(), codec(contact).encrypt(message));
+        put(contact.seed().toSingleHashedLocation(), codec(contact).encrypt(message));
         contact.setSeed(next);
         messageHandler.accept("[chat] " + selfName() + " -> " + name + ": " + text);
     }
@@ -764,7 +764,7 @@ public class ChatClient {
             Location nextLoc = Location.random(random);
             Message send = Message.fromString(token, nextLoc);
 
-            put(prevLoc.toDoubleHashedLocation(), codec.encrypt(send));
+            put(prevLoc.toSingleHashedLocation(), codec.encrypt(send));
 
             EncryptedPayload receivedPayload = get(prevLoc.toSingleHashedLocation());
             Message received = codec.decrypt(receivedPayload);

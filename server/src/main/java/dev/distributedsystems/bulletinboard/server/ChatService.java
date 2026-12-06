@@ -359,7 +359,7 @@ public class ChatService implements IChatService {
             throw new InvalidChallengeException("Invalid challenge");
         }
 
-        DoubleHashedLocation location = response.challenge().req().loc();
+        DoubleHashedLocation location = response.challenge().req().loc().toDoubleHashedLocation();
         EncryptedPayload payload = response.payload();
 
         PeerDirectory peers = this.directory;
