@@ -35,7 +35,7 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: status.podIP
-        # Resolve the headless Service so pods added by a scale-up are
+        # Resolve the headless Service so pods added by a manual scale-up are
         # discovered. Discovery must not point at the pod's own IP.
         - name: SERVER_SEED_SERVICE
           value: server

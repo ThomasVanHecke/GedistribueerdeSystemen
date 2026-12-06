@@ -5,7 +5,6 @@ import dev.distributedsystems.bulletinboard.api.DoubleHashedLocation;
 import dev.distributedsystems.bulletinboard.api.EncryptedPayload;
 import dev.distributedsystems.bulletinboard.api.IChatStorage;
 import dev.distributedsystems.bulletinboard.api.LocationEmptyException;
-import dev.distributedsystems.bulletinboard.api.SingleHashedLocation;
 import java.rmi.RemoteException;
 
 /**
@@ -26,7 +25,7 @@ final class ChatStorageService implements IChatStorage {
     }
 
     @Override
-    public EncryptedPayload getLocal(SingleHashedLocation location)
+    public EncryptedPayload getLocal(DoubleHashedLocation location)
             throws RemoteException, LocationEmptyException, DataSourceException {
         return chatService.getLocal(location);
     }

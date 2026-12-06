@@ -46,8 +46,8 @@ public class ChatServer implements PeerDirectory {
     private IMembership membershipStub;
     private IChatStorage chatStorageStub;
     private GossipManager gossiper;
-    private ChallengeService challengeService;
     private PeerTimeoutSocketFactory peerRmiSockets;
+    private ChallengeService challengeService;
 
     private final ConcurrentHashMap<String, PeerConnection> peerConnections = new ConcurrentHashMap<>();
     private final ScheduledExecutorService peerUpdater = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -57,6 +57,7 @@ public class ChatServer implements PeerDirectory {
     });
     private final AtomicBoolean started = new AtomicBoolean();
     private final AtomicBoolean stopped = new AtomicBoolean();
+    private final Set<String> knownServerIds = ConcurrentHashMap.newKeySet();
 
     private record PeerConnection(ServerInfo info, IChatService chatService, IChatStorage storage) {}
 
@@ -93,6 +94,7 @@ public class ChatServer implements PeerDirectory {
 
             int seedPort = Env.getInt("SERVER_SEED_PORT", 5001);
             this.self = new ServerInfo(serverHost, gossipPort, registryPort);
+            this.knownServerIds.add(this.self.id());
             List<InetSocketAddress> seedServers = parseSeedServers(serverHost, seedPort);
 
             // Internal peer RMI calls must not block on the OS TCP timeouts when
@@ -324,11 +326,45 @@ public class ChatServer implements PeerDirectory {
 
     private void refreshPeers(List<ServerInfo> servers) {
         if (this.stopped.get()) return;
+
+        Set<String> added = detectNewServers();
+        if (!added.isEmpty()) {
+            if (added.size() > 1) {
+                System.err.println("[rebalance] WARNING: " + added.size()
+                        + " servers joined at once; scale up one at a time for the supported migration path");
+            }
+            System.out.println("[rebalance] new identity detected; scheduling mailbox copy to " + added);
+            this.service.triggerRebalance(added);
+        } else if (this.service.hasPendingRebalance()) {
+            // A target came back or another membership change happened while
+            // copies were still pending.
+            this.service.triggerRebalance(Set.of());
+        }
+
         try {
             this.peerUpdater.execute(() -> updatePeerServices(servers));
         } catch (RejectedExecutionException ignored) {
             // The updater is shutting down.
         }
+    }
+
+    /**
+     * Returns identities that joined after this server. Resurrected peers are
+     * not new: dead peers are kept in membership, so a comeback does not
+     * change ownership and needs no migration by itself. The incarnation check
+     * also keeps a freshly started node from treating the older peers it
+     * discovers as migration targets.
+     */
+    private Set<String> detectNewServers() {
+        Set<String> added = new HashSet<>();
+        for (ServerInfo info : this.gossiper.getServers()) {
+            if (!this.knownServerIds.add(info.id())) continue;
+            if (this.gossiper.startedAfterSelf(info.id())) {
+                added.add(info.id());
+                System.out.println("[membership] new server joined the ring: " + info.id());
+            }
+        }
+        return added;
     }
 
     private void updatePeerServices(List<ServerInfo> servers) {
@@ -375,6 +411,7 @@ public class ChatServer implements PeerDirectory {
 
         if (this.service != null) {
             this.service.stopHintReplay();
+            this.service.stopRebalance();
         }
         if (this.gossiper != null) {
             this.gossiper.stop();

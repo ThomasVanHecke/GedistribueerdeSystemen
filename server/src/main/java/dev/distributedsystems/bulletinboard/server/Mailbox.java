@@ -9,6 +9,8 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Mailbox backed by a local SQLite database.
@@ -23,6 +25,11 @@ public class Mailbox {
 
     private final Connection c;
     private final String _url;
+
+    /**
+     * One locally stored mailbox entry, used by the rebalance job.
+     */
+    public record Entry(DoubleHashedLocation location, EncryptedPayload payload) {}
 
     public Mailbox() {
         this(Env.get("MAILBOX_DB", "mailbox-" + ProcessHandle.current().pid() + ".db"));
@@ -80,6 +87,38 @@ public class Mailbox {
             throw new LocationEmptyException("No messages for location: " + location.asUnsigned());
         }
         return msg;
+    }
+
+    /**
+     * Returns a batch of entries ordered by location, starting strictly after
+     * {@code afterLocation}. Keyset pagination keeps the scan stable while new
+     * messages are written concurrently. A {@code null} cursor starts at the
+     * beginning.
+     */
+    public synchronized List<Entry> entriesAfter(byte[] afterLocation, int limit) throws DataSourceException {
+        if (limit <= 0) return List.of();
+
+        String sql = afterLocation == null
+                ? "SELECT location, payload FROM %s ORDER BY location LIMIT ?".formatted(TABLE_NAME)
+                : "SELECT location, payload FROM %s WHERE location > ? ORDER BY location LIMIT ?".formatted(TABLE_NAME);
+
+        try (PreparedStatement statement = c.prepareStatement(sql)) {
+            int index = 1;
+            if (afterLocation != null) statement.setBytes(index++, afterLocation);
+            statement.setInt(index, limit);
+
+            List<Entry> entries = new ArrayList<>(limit);
+            try (ResultSet results = statement.executeQuery()) {
+                while (results.next()) {
+                    entries.add(new Entry(
+                            new DoubleHashedLocation(results.getBytes("location")),
+                            new EncryptedPayload(results.getBytes("payload"))));
+                }
+            }
+            return entries;
+        } catch (SQLException e) {
+            throw new DataSourceException("SQLite error: ", e);
+        }
     }
 
     public synchronized void put(DoubleHashedLocation location, EncryptedPayload payload) throws DataSourceException {
