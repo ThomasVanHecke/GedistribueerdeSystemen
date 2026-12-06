@@ -29,14 +29,19 @@ spec:
         - containerPort: 1101
           name: membership
         env:
-        # Each pod needs its own reachable identity; using the shared Service
-        # name here would make every replica advertise the same ring ID.
-        - name: SERVER_HOST
+        # Identity must survive pod recreation. status.podIP changes on every
+        # rollout, so use the StatefulSet's stable per-pod DNS name instead.
+        - name: POD_NAME
           valueFrom:
             fieldRef:
-              fieldPath: status.podIP
-        # Resolve the headless Service so pods added by a manual scale-up are
-        # discovered. Discovery must not point at the pod's own IP.
+              fieldPath: metadata.name
+        - name: POD_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        - name: SERVER_HOST
+          value: "$(POD_NAME).server.$(POD_NAMESPACE).svc.cluster.local"
+        # Discovery stays via the headless Service, which resolves to current IPs.
         - name: SERVER_SEED_SERVICE
           value: server
         - name: SERVER_SEED_SERVICE_PORT

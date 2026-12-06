@@ -9,6 +9,7 @@ spec:
     app: server
   type: ClusterIP
   clusterIP: None
+  publishNotReadyAddresses: true
   ports:
   - name: bulletinboard
     protocol: TCP
