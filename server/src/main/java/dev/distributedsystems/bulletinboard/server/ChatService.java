@@ -111,6 +111,88 @@ public class ChatService implements IChatService {
         System.out.println("[hints] hint replayer stopped");
     }
 
+    private void replayHintsSafely() {
+        try {
+            replayHints();
+        } catch (RuntimeException e) {
+            System.err.println("[hints] replay tick failed: " + e);
+            e.printStackTrace();
+        }
+    }
+
+    private void replayHints() {
+        PeerDirectory peers = this.directory;
+        if (peers == null) {
+            System.out.println("[hints] no peer directory available; skipping replay");
+            return;
+        }
+        if (this.hints.isEmpty()) return;
+
+        int pending = 0;
+        for (ConcurrentLinkedQueue<Hint> queue : this.hints.values()) {
+            pending += queue.size();
+        }
+        System.out.println("[hints] replay tick: " + this.hints.size() + " target(s), " + pending + " pending hint(s)");
+
+        Map<String, ServerInfo> ring = new HashMap<>();
+        for (ServerInfo server : peers.servers()) {
+            ring.put(server.id(), server);
+        }
+
+        for (Map.Entry<String, ConcurrentLinkedQueue<Hint>> entry : this.hints.entrySet()) {
+            String targetId = entry.getKey();
+            ConcurrentLinkedQueue<Hint> queue = entry.getValue();
+
+            if (queue.isEmpty()) {
+                this.hints.computeIfPresent(targetId, (id, current) -> current.isEmpty() ? null : current);
+                continue;
+            }
+
+            ServerInfo target = ring.get(targetId);
+            if (target == null) {
+                System.out.println(
+                        "[hints] peer " + targetId + " is no longer on the ring; keeping " + queue.size() + " hint(s)");
+                continue;
+            }
+
+            if (!peers.isAlive(targetId)) {
+                System.out.println("[hints] peer " + targetId + " is still DEAD; keeping " + queue.size() + " hint(s)");
+                continue;
+            }
+
+            IChatStorage storage = peers.storageFor(target);
+            if (storage == null) {
+                System.out.println("[hints] peer " + targetId + " is ALIVE but its storage stub is not resolved yet;"
+                        + " keeping " + queue.size() + " hint(s)");
+                continue;
+            }
+
+            int replayed = 0;
+            int failed = 0;
+            while (true) {
+                Hint hint = queue.peek();
+                if (hint == null) break;
+
+                try {
+                    storage.putLocal(hint.location(), hint.payload());
+                    queue.poll();
+                    replayed++;
+                    System.out.println(
+                            "[hints] replayed hint @" + hint.location().asUnsigned() + " to " + targetId);
+                } catch (RemoteException | DataSourceException e) {
+                    failed++;
+                    System.err.println("[hints] failed to replay hint @"
+                            + hint.location().asUnsigned() + " to " + targetId + ": " + e.getMessage());
+                    break;
+                }
+            }
+
+            System.out.println("[hints] peer " + targetId + ": replayed " + replayed + ", failed " + failed
+                    + ", remaining " + queue.size());
+            this.hints.computeIfPresent(targetId, (id, current) -> current.isEmpty() ? null : current);
+        }
+    }
+
     /**
      * Adds the given newly joined server IDs as migration targets and
      * schedules a copy-only rebalance. Called by the server when gossip
@@ -264,88 +346,6 @@ public class ChatService implements IChatService {
                 + ", copied " + copied + " replica(s), pending target(s) " + this.rebalanceTargets
                 + (retry ? ", retry scheduled" : ""));
         return retry;
-    }
-
-    private void replayHintsSafely() {
-        try {
-            replayHints();
-        } catch (RuntimeException e) {
-            System.err.println("[hints] replay tick failed: " + e);
-            e.printStackTrace();
-        }
-    }
-
-    private void replayHints() {
-        PeerDirectory peers = this.directory;
-        if (peers == null) {
-            System.out.println("[hints] no peer directory available; skipping replay");
-            return;
-        }
-        if (this.hints.isEmpty()) return;
-
-        int pending = 0;
-        for (ConcurrentLinkedQueue<Hint> queue : this.hints.values()) {
-            pending += queue.size();
-        }
-        System.out.println("[hints] replay tick: " + this.hints.size() + " target(s), " + pending + " pending hint(s)");
-
-        Map<String, ServerInfo> ring = new HashMap<>();
-        for (ServerInfo server : peers.servers()) {
-            ring.put(server.id(), server);
-        }
-
-        for (Map.Entry<String, ConcurrentLinkedQueue<Hint>> entry : this.hints.entrySet()) {
-            String targetId = entry.getKey();
-            ConcurrentLinkedQueue<Hint> queue = entry.getValue();
-
-            if (queue.isEmpty()) {
-                this.hints.computeIfPresent(targetId, (id, current) -> current.isEmpty() ? null : current);
-                continue;
-            }
-
-            ServerInfo target = ring.get(targetId);
-            if (target == null) {
-                System.out.println(
-                        "[hints] peer " + targetId + " is no longer on the ring; keeping " + queue.size() + " hint(s)");
-                continue;
-            }
-
-            if (!peers.isAlive(targetId)) {
-                System.out.println("[hints] peer " + targetId + " is still DEAD; keeping " + queue.size() + " hint(s)");
-                continue;
-            }
-
-            IChatStorage storage = peers.storageFor(target);
-            if (storage == null) {
-                System.out.println("[hints] peer " + targetId + " is ALIVE but its storage stub is not resolved yet;"
-                        + " keeping " + queue.size() + " hint(s)");
-                continue;
-            }
-
-            int replayed = 0;
-            int failed = 0;
-            while (true) {
-                Hint hint = queue.peek();
-                if (hint == null) break;
-
-                try {
-                    storage.putLocal(hint.location(), hint.payload());
-                    queue.poll();
-                    replayed++;
-                    System.out.println(
-                            "[hints] replayed hint @" + hint.location().asUnsigned() + " to " + targetId);
-                } catch (RemoteException | DataSourceException e) {
-                    failed++;
-                    System.err.println("[hints] failed to replay hint @"
-                            + hint.location().asUnsigned() + " to " + targetId + ": " + e.getMessage());
-                    break;
-                }
-            }
-
-            System.out.println("[hints] peer " + targetId + ": replayed " + replayed + ", failed " + failed
-                    + ", remaining " + queue.size());
-            this.hints.computeIfPresent(targetId, (id, current) -> current.isEmpty() ? null : current);
-        }
     }
 
     @Override
