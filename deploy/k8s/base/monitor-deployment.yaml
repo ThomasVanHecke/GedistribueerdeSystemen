@@ -1,0 +1,41 @@
+# Live visualization: receives one-line JSON events over UDP from every
+# server/client pod and serves a self-contained web UI over HTTP.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: monitor
+  namespace: bulletinboard
+  labels:
+    app: monitor
+spec:
+  selector:
+    matchLabels:
+      app: monitor
+  # Must stay 1: a UDP Service load-balances event flows per source, so more
+  # replicas would split the stream and each UI would show a partial view.
+  replicas: 1
+  template:
+    metadata:
+      annotations:
+        kubectl.kubernetes.io/default-container: monitor
+      labels:
+        app: monitor
+    spec:
+      containers:
+      - name: monitor
+        image: bulletinboard-monitor:local
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 8787
+          name: http
+        - containerPort: 5454
+          name: events
+          protocol: UDP
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 200m
+            memory: 128Mi
+---

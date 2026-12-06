@@ -1,5 +1,6 @@
 package dev.distributedsystems.bulletinboard.server;
 
+import dev.distributedsystems.bulletinboard.api.Events;
 import dev.distributedsystems.bulletinboard.api.ServerInfo;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -248,6 +249,7 @@ public class GossipManager {
                     if (state.isDiscovered()) {
                         membershipChanged = true;
                         System.out.printf("[%s] Marked peer DEAD (kept on ring): %s%n", this.selfId, serverId);
+                        Events.emit("peer_dead", this.selfId, serverId, null);
                     }
                 }
             }
@@ -317,6 +319,7 @@ public class GossipManager {
         DatagramPacket packet = new DatagramPacket(
                 data, data.length, InetAddress.getByName(targetInfo.host()), targetInfo.gossipPort());
         this.socket.send(packet);
+        Events.emit("gossip_sent", this.selfId, targetInfo.id(), null);
     }
 
     private void appendGossipRecord(ByteArrayOutputStream payload, ServerState state) {
@@ -346,11 +349,18 @@ public class GossipManager {
                 DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
                 socket.receive(packet);
                 String payload = new String(packet.getData(), 0, packet.getLength(), StandardCharsets.UTF_8);
+                Events.emit("gossip_recv", firstRecordId(payload), this.selfId, null);
                 mergeState(payload);
             } catch (IOException e) {
                 if (!this.socket.isClosed()) e.printStackTrace();
             }
         }
+    }
+
+    private static String firstRecordId(String payload) {
+        int newline = payload.indexOf('\n');
+        String first = newline < 0 ? payload : payload.substring(0, newline);
+        return first.split(String.valueOf(FIELD_SEPARATOR), 2)[0].trim();
     }
 
     private void mergeState(String payload) {
@@ -389,6 +399,7 @@ public class GossipManager {
                 if (existing == null) {
                     System.out.printf("[%s] Discovered new server via gossip: %s%n", selfId, id);
                     membershipChanged[0] = true;
+                    Events.emit("peer_alive", selfId, id, null);
                     return new ServerState(incomingInfo, incarnation, heartbeat);
                 }
 

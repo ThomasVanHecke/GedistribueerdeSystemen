@@ -345,6 +345,7 @@ public class ChatService implements IChatService {
         System.out.println("[rebalance] scanned " + scanned + " local entrie(s), owned " + owned
                 + ", copied " + copied + " replica(s), pending target(s) " + this.rebalanceTargets
                 + (retry ? ", retry scheduled" : ""));
+        Events.emit("rebalance", selfId, null, "copied=" + copied);
         return retry;
     }
 
@@ -384,6 +385,7 @@ public class ChatService implements IChatService {
                         IChatStorage storage = peers.storageFor(owner);
                         if (storage == null) throw new RemoteException("unavailable");
                         storage.putLocal(location, payload);
+                        Events.emit("forward_put", peers.self().id(), owner.id(), null);
                     } else {
                         throw new RemoteException("peer is dead");
                     }
@@ -427,6 +429,7 @@ public class ChatService implements IChatService {
                         IChatStorage storage = peers.storageFor(owner);
                         if (storage == null) throw new RemoteException("unavailable");
                         candidate = storage.getLocal(doubleLoc);
+                        Events.emit("forward_get", peers.self().id(), owner.id(), null);
                     } else {
                         throw new RemoteException("peer is dead");
                     }

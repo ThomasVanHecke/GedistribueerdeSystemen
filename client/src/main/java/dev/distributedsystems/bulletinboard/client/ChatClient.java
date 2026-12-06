@@ -180,6 +180,7 @@ public class ChatClient {
                 this.connection = new Connection(current.membership(), server, chatService);
                 messageHandler.accept("[client] renewed connection to " + server.id() + " at " + server.host() + ":"
                         + server.registryPort());
+                Events.emit("client_connected", selfName(), server.id(), "renew");
                 return;
             } catch (Exception e) {
                 lastFailure = e;
@@ -205,20 +206,26 @@ public class ChatClient {
         try {
             ChallengeResponse resp = solveChallenge(location, payload);
             this.connection.chatService().put(resp);
+            Events.emit("put", selfName(), this.connection.server().id(), null);
         } catch (RemoteException firstFailure) {
             renewAfterFailure(firstFailure);
             ChallengeResponse resp = solveChallenge(location, payload);
             this.connection.chatService().put(resp);
+            Events.emit("put", selfName(), this.connection.server().id(), null);
         }
     }
 
     public EncryptedPayload get(SingleHashedLocation location)
             throws RemoteException, LocationEmptyException, DataSourceException {
         try {
-            return this.connection.chatService().get(location);
+            EncryptedPayload result = this.connection.chatService().get(location);
+            Events.emit("get", selfName(), this.connection.server().id(), null);
+            return result;
         } catch (RemoteException firstFailure) {
             renewAfterFailure(firstFailure);
-            return this.connection.chatService().get(location);
+            EncryptedPayload result = this.connection.chatService().get(location);
+            Events.emit("get", selfName(), this.connection.server().id(), null);
+            return result;
         }
     }
 
@@ -496,6 +503,7 @@ public class ChatClient {
 
         Message hello = Message.fromString("HELLO", next);
         put(contact.handshakeSeed().toSingleHashedLocation(), codec(contact).encrypt(hello));
+        Events.emit("handshake", selfName(), name, "HELLO");
         contact.setSeed(next);
     }
 
@@ -507,6 +515,7 @@ public class ChatClient {
         Location next = Location.random(random);
         Message ack = Message.fromString("ACK", next);
         put(contact.seed().toSingleHashedLocation(), codec(contact).encrypt(ack));
+        Events.emit("handshake", selfName(), name, "ACK");
         contact.setSeed(next);
     }
 
@@ -524,6 +533,7 @@ public class ChatClient {
         put(contact.seed().toSingleHashedLocation(), codec(contact).encrypt(message));
         contact.setSeed(next);
         messageHandler.accept("[chat] " + selfName() + " -> " + name + ": " + text);
+        Events.emit("chat_send", selfName(), name, text);
     }
 
     private EncryptionCodec<Message> codec(Contact contact) {
@@ -556,6 +566,7 @@ public class ChatClient {
                         sendAck(name);
                     }
                     contact.setPeerSeed(next);
+                    Events.emit("handshake", name, selfName(), "HELLO");
                     return;
                 }
                 if ("ACK".equals(text)) {
@@ -565,6 +576,7 @@ public class ChatClient {
                     contact.setPeerSeed(next);
                     contact.setCanCommunicate(true);
                     messageHandler.accept("[contact] " + name + " is ready");
+                    Events.emit("handshake", name, selfName(), "ACK");
                     return;
                 }
                 contact.setPeerSeed(next);
@@ -574,6 +586,7 @@ public class ChatClient {
 
             contact.setPeerSeed(next);
             messageHandler.accept("[" + name + "] " + text);
+            Events.emit("chat_recv", name, selfName(), text);
         } catch (LocationEmptyException ignored) {
             // No message at this location yet.
         } catch (Exception e) {
@@ -684,6 +697,7 @@ public class ChatClient {
         IChatService chatService = lookupChatService(server);
         messageHandler.accept(
                 "[client] connected to " + server.id() + " at " + server.host() + ":" + server.registryPort());
+        Events.emit("client_connected", selfName(), server.id(), null);
         return new Connection(membership, server, chatService);
     }
 

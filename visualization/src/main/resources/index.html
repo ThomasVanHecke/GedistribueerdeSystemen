@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Live cluster</title>
+<style>
+  :root {
+    --plane: #0b0b0b;
+    --surface: #191919;
+    --ink: #efefef;
+    --ink-2: #9c9c9c;
+    --hairline: #303030;
+    --axis: #474747;
+    --good: #0aac23;
+    --critical: #dc3c3d;
+    --client: #3a3a3a;
+    --chat: #338ced;
+    --handshake: #e76624;
+    --putget: #00a888;
+    --gossip: #d28e05;
+    --membership: #e24d8b;
+    --rebalance: #9887ef;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--plane);
+    color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    padding: 20px;
+  }
+  .page { max-width: 1480px; margin: 0 auto; }
+
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 16px; margin-bottom: 12px; }
+  h1 { font-size: 18px; font-weight: 600; margin: 0; }
+  .stats { color: var(--ink-2); font-size: 13px; }
+  .stats b { color: var(--ink); font-weight: 600; }
+
+  .filters {
+    display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
+    padding: 8px 12px; background: var(--surface);
+    border: 1px solid var(--hairline); border-radius: 8px; margin-bottom: 12px;
+  }
+  .filters label { display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; user-select: none; }
+  .filters input { accent-color: var(--ink-2); margin: 0; }
+  .chip {
+    display: inline-block; width: 10px; height: 10px; border-radius: 3px;
+    flex: none;
+  }
+  .filter-hint { color: var(--ink-2); font-size: 12px; margin-left: auto; }
+
+  main { display: flex; flex-wrap: wrap; gap: 12px; }
+  .graph-panel {
+    flex: 2 1 560px; background: var(--surface);
+    border: 1px solid var(--hairline); border-radius: 8px; padding: 8px;
+    min-width: 0;
+  }
+  svg { width: 100%; height: auto; display: block; }
+  .node-label { fill: var(--ink); font-size: 12px; }
+  .node-label-2 { fill: var(--ink-2); font-size: 11px; }
+  .edge { stroke: rgba(255,255,255,0.14); stroke-width: 1; }
+  .gossip-edge { stroke: var(--hairline); stroke-width: 1; }
+  .legend {
+    display: flex; flex-wrap: wrap; gap: 16px; align-items: center;
+    margin-top: 8px; padding: 0 4px; color: var(--ink-2); font-size: 12px;
+  }
+  .legend .item { display: flex; align-items: center; gap: 6px; }
+  .legend .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+  .legend .sq { width: 10px; height: 10px; border-radius: 3px; background: var(--client); border: 1px solid var(--ink-2); flex: none; }
+
+  .feed-panel {
+    flex: 1 1 320px; background: var(--surface);
+    border: 1px solid var(--hairline); border-radius: 8px;
+    display: flex; flex-direction: column; min-width: 0;
+    max-height: 660px;
+  }
+  .feed-title {
+    padding: 10px 12px; border-bottom: 1px solid var(--hairline);
+    font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-2);
+  }
+  .feed { overflow-y: auto; padding: 4px 0; flex: 1; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  .row { display: flex; gap: 8px; align-items: baseline; padding: 3px 12px; }
+  .row:nth-child(odd) { background: rgba(255,255,255,0.02); }
+  .row .time { color: var(--ink-2); flex: none; font-variant-numeric: tabular-nums; }
+  .row .chip { align-self: center; }
+  .row .path { color: var(--ink); flex: none; max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .msg { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .empty { color: var(--ink-2); padding: 12px; font-style: italic; }
+
+  @media (max-width: 640px) {
+    body { padding: 12px; }
+    .filter-hint { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>Live cluster</h1>
+    <span class="stats" id="stats">no data yet</span>
+  </header>
+
+  <div class="filters" id="filters"></div>
+
+  <main>
+    <div class="graph-panel">
+      <svg id="graph" viewBox="0 0 960 660" role="img" aria-label="Network graph of servers and clients"></svg>
+      <div class="legend">
+        <span class="item"><span class="dot" style="background:var(--good)"></span>server alive</span>
+        <span class="item"><span class="dot" style="background:var(--critical)"></span>server dead</span>
+        <span class="item"><span class="sq"></span>client</span>
+        <span class="item" id="legend-categories"></span>
+      </div>
+    </div>
+
+    <div class="feed-panel">
+      <div class="feed-title">Event feed</div>
+      <div class="feed" id="feed" aria-live="off"><div class="empty">waiting for events&hellip;</div></div>
+    </div>
+  </main>
+</div>
+
+<script>
+"use strict";
+
+// Category palette: fixed dark-surface order from the validated reference
+// palette (the green slot is skipped deliberately - it is the "alive" status
+// color, and status colors must never double as series colors).
+const CATEGORIES = {
+  chat:       { label: "Chat",       color: "#338ced", types: ["chat_send", "chat_recv"] },
+  handshake:  { label: "Handshake",  color: "#e76624", types: ["handshake"] },
+  putget:     { label: "Put/Get",    color: "#00a888", types: ["put", "get", "forward_put", "forward_get"] },
+  gossip:     { label: "Gossip",     color: "#d28e05", types: ["gossip_sent", "gossip_recv"] },
+  membership: { label: "Membership", color: "#e24d8b", types: ["server_up", "peer_alive", "peer_dead", "client_connected"] },
+  rebalance:  { label: "Rebalance",  color: "#9887ef", types: ["rebalance"] },
+};
+
+const enabled = {};
+for (const key of Object.keys(CATEGORIES)) enabled[key] = true; // everything on, heartbeats included
+
+const svgNS = "http://www.w3.org/2000/svg";
+let lastSeq = -1;
+let servers = [];   // [{id, alive, lastSeen}]
+let clients = [];   // [{id, server, lastSeen}]
+let recent = [];    // [{seq, ev, at}]  at = receipt time for animation age
+let buffered = 0;   // events currently in the monitor buffer
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function categoryOf(type) {
+  for (const [key, cat] of Object.entries(CATEGORIES)) if (cat.types.includes(type)) return key;
+  return null;
+}
+
+function shortLabel(id) {
+  return id.length > 28 ? id.slice(0, 27) + "…" : id;
+}
+
+function pad(n) { return String(n).padStart(2, "0"); }
+function fmtTime(ts) {
+  const d = new Date(ts);
+  return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds()) + "." + String(d.getMilliseconds()).padStart(3, "0");
+}
+
+// --- filter row ---
+const filterRow = document.getElementById("filters");
+for (const [key, cat] of Object.entries(CATEGORIES)) {
+  const label = document.createElement("label");
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.checked = true;
+  box.addEventListener("change", () => { enabled[key] = box.checked; renderGraph(); renderFeed(); });
+  label.appendChild(box);
+  const chip = document.createElement("span");
+  chip.className = "chip";
+  chip.style.background = cat.color;
+  label.appendChild(chip);
+  label.appendChild(document.createTextNode(cat.label));
+  filterRow.appendChild(label);
+}
+const hint = document.createElement("span");
+hint.className = "filter-hint";
+hint.textContent = "gossip = heartbeats, every second";
+filterRow.appendChild(hint);
+
+// --- category legend under the graph ---
+const legendCats = document.getElementById("legend-categories");
+for (const cat of Object.values(CATEGORIES)) {
+  const item = document.createElement("span");
+  item.className = "item";
+  const dot = document.createElement("span");
+  dot.className = "dot";
+  dot.style.background = cat.color;
+  item.appendChild(dot);
+  item.appendChild(document.createTextNode(cat.label.toLowerCase()));
+  legendCats.appendChild(item);
+}
+
+// --- polling ---
+async function poll() {
+  let json;
+  try {
+    json = await (await fetch("/state")).json();
+  } catch (e) {
+    return; // monitor restarted or unreachable; retry next tick
+  }
+  servers = json.servers;
+  clients = json.clients;
+  buffered = json.events.length;
+
+  // The monitor restarts with seq 0 again; accept everything in that case.
+  if (json.events.length > 0 && json.events[json.events.length - 1][0] < lastSeq) lastSeq = -1;
+
+  const now = Date.now();
+  for (const [seq, line] of json.events) {
+    if (seq <= lastSeq) continue;
+    lastSeq = seq;
+    try {
+      const ev = JSON.parse(line);
+      const key = categoryOf(ev.t);
+      if (key === null) continue;
+      recent.push({ ev, at: now });
+    } catch (e) { /* malformed line: skip */ }
+  }
+  // keep only the animation window plus a little slack
+  recent = recent.filter(r => now - r.at < 3000);
+
+  renderStats(now);
+  renderGraph(now);
+  renderFeed();
+  setTimeout(poll, 500);
+}
+
+function renderStats(now) {
+  const alive = servers.filter(s => s.alive).length;
+  const evPerSec = recent.filter(r => now - r.at < 1000).length;
+  document.getElementById("stats").innerHTML =
+    "<b>" + servers.length + "</b> servers (<b>" + alive + "</b> alive) &middot; " +
+    "<b>" + clients.length + "</b> clients &middot; " +
+    "<b>" + evPerSec + "</b> ev/s &middot; buffer <b>" + buffered + "</b>";
+}
+
+// --- graph ---
+const graph = document.getElementById("graph");
+const CX = 480, CY = 315;
+
+function ringPositions(ids, radius) {
+  const n = ids.length;
+  return ids.map((id, i) => {
+    const angle = n === 1 ? -Math.PI / 2 : (2 * Math.PI * i) / n - Math.PI / 2;
+    return { id, x: CX + radius * Math.cos(angle), y: CY + radius * Math.sin(angle) };
+  });
+}
+
+function renderGraph(now) {
+  const serverIds = servers.map(s => s.id).sort();
+  const clientIds = clients.map(c => c.id).sort();
+  const serverPos = new Map(ringPositions(serverIds, 190).map(p => [p.id, p]));
+  const clientPos = new Map(ringPositions(clientIds, 300).map(p => [p.id, p]));
+  const pos = new Map([...serverPos, ...clientPos]);
+
+  graph.textContent = ""; // drop everything, rebuild per poll
+
+  // client -> entry-server edges (static)
+  for (const c of clients) {
+    const from = clientPos.get(c.id);
+    const to = serverPos.get(c.server);
+    if (!from || !to) continue;
+    line(graph, from.x, from.y, to.x, to.y, "edge");
+  }
+
+  // server nodes
+  for (const s of servers) {
+    const p = serverPos.get(s.id);
+    const alive = s.alive;
+    const g = el("g");
+    if (!alive) {
+      // cross: status never carried by color alone
+      lineInto(g, p.x - 7, p.y - 7, p.x + 7, p.y + 7, "dead-x");
+      lineInto(g, p.x - 7, p.y + 7, p.x + 7, p.y - 7, "dead-x");
+    }
+    circleInto(g, p.x, p.y, 13, alive ? "#0aac23" : "#dc3c3d");
+    const title = el("title");
+    title.textContent = s.id + (alive ? " (alive)" : " (dead)");
+    g.appendChild(title);
+    graph.appendChild(g);
+    label(graph, p.x, p.y + 28, shortLabel(s.id), "node-label", s.id);
+  }
+
+  // client nodes (stale after 30s -> faded)
+  for (const c of clients) {
+    const p = clientPos.get(c.id);
+    const stale = now - c.lastSeen > 30000;
+    const g = el("g");
+    if (stale) g.setAttribute("opacity", "0.4");
+    const rect = el("rect");
+    rect.setAttribute("x", p.x - 11);
+    rect.setAttribute("y", p.y - 11);
+    rect.setAttribute("width", 22);
+    rect.setAttribute("height", 22);
+    rect.setAttribute("rx", 5);
+    rect.setAttribute("fill", "#3a3a3a");
+    rect.setAttribute("stroke", "#9c9c9c");
+    rect.setAttribute("stroke-width", 1);
+    g.appendChild(rect);
+    const title = el("title");
+    title.textContent = c.id + (c.server ? " → " + c.server : "");
+    g.appendChild(title);
+    graph.appendChild(g);
+    label(graph, p.x, p.y + 28, shortLabel(c.id), "node-label", c.id);
+  }
+
+  // animated dots for the last 2.5 s
+  const WINDOW = 2500;
+  for (const r of recent) {
+    const age = now - r.at;
+    if (age > WINDOW) continue;
+    const key = categoryOf(r.ev.t);
+    if (!enabled[key]) continue;
+    const from = pos.get(r.ev.from);
+    const to = pos.get(r.ev.to);
+    if (!from || !to) continue;
+
+    const t = age / WINDOW;
+    const x = from.x + (to.x - from.x) * t;
+    const y = from.y + (to.y - from.y) * t;
+    if (serverPos.has(r.ev.from) && serverPos.has(r.ev.to)) {
+      line(graph, from.x, from.y, to.x, to.y, "gossip-edge");
+    }
+    const dot = el("circle");
+    dot.setAttribute("cx", x);
+    dot.setAttribute("cy", y);
+    dot.setAttribute("r", 3);
+    dot.setAttribute("fill", CATEGORIES[key].color);
+    dot.setAttribute("stroke", "#191919"); // 1px surface ring so overlapping dots separate
+    dot.setAttribute("stroke-width", 1);
+    dot.setAttribute("opacity", 1 - t);
+    graph.appendChild(dot);
+  }
+}
+
+function el(name) {
+  const n = document.createElementNS(svgNS, name);
+  graph.appendChild(n);
+  return n;
+}
+function circleInto(parent, x, y, r, fill) {
+  const c = document.createElementNS(svgNS, "circle");
+  c.setAttribute("cx", x); c.setAttribute("cy", y); c.setAttribute("r", r); c.setAttribute("fill", fill);
+  parent.appendChild(c);
+}
+function lineInto(parent, x1, y1, x2, y2, cls) {
+  const l = document.createElementNS(svgNS, "line");
+  l.setAttribute("x1", x1); l.setAttribute("y1", y1); l.setAttribute("x2", x2); l.setAttribute("y2", y2);
+  l.setAttribute("class", cls);
+  parent.appendChild(l);
+}
+function line(parent, x1, y1, x2, y2, cls) {
+  const l = document.createElementNS(svgNS, "line");
+  l.setAttribute("x1", x1); l.setAttribute("y1", y1); l.setAttribute("x2", x2); l.setAttribute("y2", y2);
+  l.setAttribute("class", cls);
+  parent.appendChild(l);
+}
+function label(parent, x, y, text, cls, title) {
+  const t = document.createElementNS(svgNS, "text");
+  t.setAttribute("x", x); t.setAttribute("y", y);
+  t.setAttribute("text-anchor", "middle");
+  t.setAttribute("class", cls);
+  t.textContent = text;
+  if (title) { const tip = document.createElementNS(svgNS, "title"); tip.textContent = title; t.appendChild(tip); }
+  parent.appendChild(t);
+}
+
+// --- feed (doubles as the table view) ---
+const feed = document.getElementById("feed");
+function renderFeed() {
+  feed.textContent = "";
+  const rows = recent
+    .filter(r => enabled[categoryOf(r.ev.t)])
+    .slice(-120)
+    .reverse();
+  if (rows.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "empty";
+    empty.textContent = "no events for the selected filters…";
+    feed.appendChild(empty);
+    return;
+  }
+  for (const r of rows) {
+    const row = document.createElement("div");
+    row.className = "row";
+
+    const time = document.createElement("span");
+    time.className = "time";
+    time.textContent = fmtTime(r.ev.ts);
+    row.appendChild(time);
+
+    const key = categoryOf(r.ev.t);
+    const chip = document.createElement("span");
+    chip.className = "chip";
+    chip.style.background = CATEGORIES[key].color;
+    chip.title = CATEGORIES[key].label;
+    row.appendChild(chip);
+
+    const path = document.createElement("span");
+    path.className = "path";
+    path.textContent = (r.ev.from || "?") + " → " + (r.ev.to || "?");
+    path.title = path.textContent;
+    row.appendChild(path);
+
+    if (r.ev.msg) {
+      const msg = document.createElement("span");
+      msg.className = "msg";
+      msg.textContent = r.ev.msg;
+      msg.title = r.ev.msg;
+      row.appendChild(msg);
+    }
+    feed.appendChild(row);
+  }
+}
+
+poll();
+</script>
+</body>
+</html>

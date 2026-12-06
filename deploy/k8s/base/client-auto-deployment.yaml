@@ -46,6 +46,9 @@ spec:
             value: server:1099
           - name: MODE
             value: auto
+          # Visualization events over UDP to the monitor Service.
+          - name: VIZ_HOST
+            value: "monitor"
       volumes:
         - name: localtime
           hostPath:

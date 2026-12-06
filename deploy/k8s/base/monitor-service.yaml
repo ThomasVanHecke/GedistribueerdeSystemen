@@ -1,0 +1,20 @@
+# The Service name doubles as the DNS name `monitor.bulletinboard.svc.cluster.local`
+# that the workloads' VIZ_HOST=monitor resolves to.
+apiVersion: v1
+kind: Service
+metadata:
+  name: monitor
+  namespace: bulletinboard
+spec:
+  selector:
+    app: monitor
+  ports:
+  - name: http
+    protocol: TCP
+    port: 8787
+    targetPort: 8787
+  - name: events
+    protocol: UDP
+    port: 5454
+    targetPort: 5454
+---

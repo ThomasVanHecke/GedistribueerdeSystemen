@@ -9,3 +9,5 @@ resources:
   - server-statefulset.yaml
   - gateway-deployment.yaml
   - client-auto-deployment.yaml
+  - monitor-deployment.yaml
+  - monitor-service.yaml

@@ -54,5 +54,8 @@ spec:
           value: "1100"
         - name: SERVER_MEMBERSHIP_STUB_PORT
           value: "1101"
+        # Visualization events over UDP to the monitor Service.
+        - name: VIZ_HOST
+          value: "monitor"
 ---
 

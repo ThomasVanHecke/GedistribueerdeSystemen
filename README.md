@@ -52,6 +52,35 @@ CLIENT_SEEDS=127.0.0.1:1099,127.0.0.1:1109,127.0.0.1:1119 ./gradlew :client:run
 The client picks one random available server for its connection and calls only
 `put`/`get` on that server.
 
+## Live visualization
+
+An optional monitor renders the cluster as a live web page: connected servers
+(green/red for alive/dead), connected clients, their connections and a feed of
+every event - chat messages, put/get and forwarding traffic, gossip heartbeats,
+membership changes and rebalances.
+
+Start the monitor, then run servers and clients as usual:
+
+```sh
+./gradlew :visualization:run
+```
+
+Open http://localhost:8787. Servers and clients emit one-line JSON events over
+UDP to `VIZ_HOST:VIZ_PORT` (default `127.0.0.1:5454`); packets to a port with
+no listener are simply dropped. Gossip heartbeats are noisy, so use the
+checkboxes above the feed to toggle each category (they are all on by
+default).
+
+In Kubernetes the base manifests include a `monitor` Deployment and Service;
+the server pods, gateway and client send events to it (`VIZ_HOST=monitor`).
+Forward the UI port and open http://localhost:8787:
+
+```sh
+kubectl -n bulletinboard port-forward svc/monitor 8787:8787
+```
+
+Set `VIZ_HOST=off` to disable event emission.
+
 ## Scaling up at runtime
 
 The ring is scale-up only. Servers are never removed, and a dead server is
@@ -199,6 +228,9 @@ variables. System properties take precedence over environment variables.
 | `CLIENT_PROFILE` | unset | Local profile selector: `A` or `B` (Compose assigns it per replica) |
 | `CONTACT_KEY` | example value | AES-256 key shared by the preconfigured contact pair |
 | `CLIENT_A_*` / `CLIENT_B_*` | example values | Per-profile name, peer, write seed, peer seed, initiator flag and location RNG seed |
+| `VIZ_HOST` | `127.0.0.1` | UDP destination for visualization events (`off` disables; Kubernetes sets `monitor`) |
+| `VIZ_PORT` | `5454` | UDP port events are sent to (also the monitor's listen port) |
+| `VIZ_HTTP_PORT` | `8787` | Monitor web UI port |
 | `MODE` | `manual` | Client mode: `verify`, `auto`, `manual` or `simulate` |
 
 The internal peer registry port is always `SERVER_REGISTRY_PORT + 100` and is

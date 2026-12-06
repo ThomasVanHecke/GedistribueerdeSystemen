@@ -1,6 +1,7 @@
 package dev.distributedsystems.bulletinboard.server;
 
 import dev.distributedsystems.bulletinboard.api.Env;
+import dev.distributedsystems.bulletinboard.api.Events;
 import dev.distributedsystems.bulletinboard.api.IChatService;
 import dev.distributedsystems.bulletinboard.api.IChatStorage;
 import dev.distributedsystems.bulletinboard.api.IMembership;
@@ -303,6 +304,7 @@ public class ChatServer implements PeerDirectory {
         this.service.setMailbox(mailbox);
         this.gossiper.start();
         this.service.startHintReplay();
+        Events.emit("server_up", this.self.id(), null, "registry=" + this.self.registryPort());
     }
 
     /**

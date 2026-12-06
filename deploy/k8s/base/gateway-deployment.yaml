@@ -61,6 +61,9 @@ spec:
           value: server
         - name: SERVER_SEED_SERVICE_PORT
           value: "5001"
+        # Visualization events over UDP to the monitor Service.
+        - name: VIZ_HOST
+          value: "monitor"
         resources:
           requests:
             cpu: 100m
