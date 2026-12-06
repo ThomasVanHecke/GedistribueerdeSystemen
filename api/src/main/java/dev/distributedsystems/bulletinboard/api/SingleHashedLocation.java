@@ -2,10 +2,11 @@ package dev.distributedsystems.bulletinboard.api;
 
 import java.io.Serial;
 import java.io.Serializable;
+import java.nio.ByteBuffer;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 
-public record SingleHashedLocation(byte[] singleHash) implements Serializable {
+public record SingleHashedLocation(byte[] singleHash) implements Serializable, Encodable<SingleHashedLocation> {
     @Serial
     private static final long serialVersionUID = 1L;
 
@@ -22,5 +23,16 @@ public record SingleHashedLocation(byte[] singleHash) implements Serializable {
 
     public DoubleHashedLocation toDoubleHashedLocation() {
         return DoubleHashedLocation.fromBuffer(singleHash);
+    }
+
+    @Override
+    public int needed() {
+        return Integer.BYTES + singleHash.length;
+    }
+
+    @Override
+    public void encode(ByteBuffer buffer) throws EncodeException {
+        buffer.putInt(singleHash.length);
+        buffer.put(singleHash);
     }
 }
