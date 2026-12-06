@@ -167,14 +167,40 @@ jobs:
           # Migrate from older manifests. Kustomize does not prune resources
           # that were removed from the kustomization.
           ssh -p "$port" "$HETZNER_USER@$HETZNER_HOST" \
-            "kubectl -n bulletinboard delete pod gateway --ignore-not-found;
-             kubectl -n bulletinboard delete service external --ignore-not-found"
+            "kubectl -n bulletinboard delete service external --ignore-not-found"
 
           ssh -p "$port" "$HETZNER_USER@$HETZNER_HOST" \
             "kubectl apply -f -" < "$RUNNER_TEMP/bulletinboard.yaml"
 
-          ssh -p "$port" "$HETZNER_USER@$HETZNER_HOST" "
-            kubectl -n bulletinboard rollout status statefulset/server --timeout=180s &&
-            kubectl -n bulletinboard rollout status deployment/gateway --timeout=180s &&
+          # One-time migration away from IP-based gossip identities. Dead peers
+          # are kept in memory and gossiped forever, so restarting the whole
+          # gossip cluster is the only way to drop the old IP tombstones. The
+          # marker ConfigMap makes this a one-shot step; delete it to run the
+          # reset again after another identity-format change.
+          ssh -p "$port" "$HETZNER_USER@$HETZNER_HOST" '
+            set -e
+
+            if ! kubectl -n bulletinboard get configmap gossip-ring-reset-v1 >/dev/null 2>&1; then
+              echo "Resetting gossip ring to drop IP-based identities"
+              kubectl -n bulletinboard scale statefulset/server --replicas=0
+              for _ in $(seq 1 60); do
+                remaining=$(kubectl -n bulletinboard get pods -l app=server --no-headers 2>/dev/null | wc -l | tr -d " ")
+                if [ "$remaining" -eq 0 ]; then
+                  break
+                fi
+                sleep 2
+              done
+              kubectl -n bulletinboard delete pod -l app=gateway --ignore-not-found
+              kubectl -n bulletinboard scale statefulset/server --replicas=3
+            fi
+
+            kubectl -n bulletinboard rollout status statefulset/server --timeout=180s
+            kubectl -n bulletinboard rollout status deployment/gateway --timeout=180s
+
+            if ! kubectl -n bulletinboard get configmap gossip-ring-reset-v1 >/dev/null 2>&1; then
+              kubectl -n bulletinboard create configmap gossip-ring-reset-v1 \
+                --from-literal=reason="dropped IP-based gossip identities"
+            fi
+
             kubectl -n bulletinboard get pods,svc,endpoints
-          "
+          '

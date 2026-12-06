@@ -99,9 +99,10 @@ kubectl apply -k deploy/k8s/overlays/dev
 kubectl -n bulletinboard get pods,hpa -w
 ```
 
-Server discovery uses the `chatserver-headless` Service. Pods resolve it
-through `SERVER_SEED_SERVICE`, while `SERVER_HOST` is set to `status.podIP` so
-RMI stubs advertise a directly reachable address.
+Server discovery uses the headless `server` Service. Pods resolve it through
+`SERVER_SEED_SERVICE`, while `SERVER_HOST` is set to the StatefulSet's stable
+per-pod DNS name (`<pod>.server.<namespace>.svc.cluster.local`) so RMI stubs
+stay reachable and a recreated pod keeps the same gossip identity.
 
 Optional PostgreSQL store (not used by the current server):
 
@@ -234,10 +235,11 @@ cluster deployments, but the CI workflows now target the Hetzner Compose host.
 - The client bootstraps membership through `CLIENT_SEEDS`, receives one random
   server, and calls only `put`/`get` on it.
 - The server exports its RMI object on a fixed port (1100 by default). Stubs
-  advertise `SERVER_HOST` (`status.podIP` in Kubernetes), so in-cluster clients
-  reach it directly; only the registry port (1099) is in the normal Service.
+  advertise `SERVER_HOST` (the stable per-pod DNS name in Kubernetes), so
+  in-cluster clients reach it directly; only the registry port (1099) is in the
+  normal Service.
 - Server-to-server forwarding uses `chatstorage` on the internal registry at
   `public registry port + 100`. That registry is not advertised to clients.
-- Kubernetes server discovery uses the `chatserver-headless` Service. Its DNS
+- Kubernetes server discovery uses the headless `server` Service. Its DNS
   addresses are resolved through `SERVER_SEED_SERVICE`.
 - Mailbox data is local SQLite and is not replicated between servers.

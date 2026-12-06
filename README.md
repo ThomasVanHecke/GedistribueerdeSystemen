@@ -144,13 +144,15 @@ RMI stubs.
 
 ## Kubernetes
 
-The base manifests deploy a `chatserver` Deployment and two Services:
+The base manifests deploy a three-replica `server` StatefulSet, a headless
+`server` Service, a `gateway` Deployment and a `client` Deployment.
 
-- `chatserver`: normal ClusterIP service used for bootstrap lookups.
-- `chatserver-headless`: headless Service whose DNS records are used as gossip
-  seeds by `SERVER_SEED_SERVICE`.
+- `server`: headless Service whose per-pod DNS records are used as gossip seeds
+  by `SERVER_SEED_SERVICE`.
 
-Server pods advertise `status.podIP` and expose:
+Server pods advertise their stable per-pod DNS name
+(`server-N.server.<namespace>.svc.cluster.local`) instead of `status.podIP`, so
+a recreated pod keeps the same ring identity. They expose:
 
 | Port | Protocol | Purpose |
 |---:|---|---|
@@ -172,7 +174,7 @@ variables. System properties take precedence over environment variables.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `SERVER_HOST` | `127.0.0.1` | Host advertised to peers and clients (`auto` = detect container/host address) |
+| `SERVER_HOST` | `127.0.0.1` | Host advertised to peers and clients (`auto` = detect container/host address; Kubernetes uses the stable per-pod DNS name) |
 | `SERVER_INDEX` | `0` | Convenience index for running several servers on one host |
 | `SERVER_GOSSIP_PORT` | `5001 + SERVER_INDEX` | Local UDP gossip port |
 | `SERVER_REGISTRY_PORT` | `1099 + SERVER_INDEX * 10` | Local RMI registry port |
@@ -211,9 +213,11 @@ JDBC driver is declared in `server/build.gradle.kts`.
   not delete the old replicas. Storage therefore keeps duplicate copies.
 - Scaling down is not supported. A removed server stays `DEAD` on the ring and
   keeps its hash ranges.
-- Server identity is `host:gossipPort`. A restart that gets a different IP is a
-  new ring member, so stable hosts or `SERVER_INDEX` are required for the
-  "dead server returns with the same identity" assumption.
+- Server identity is `host:gossipPort`. In Kubernetes `SERVER_HOST` is the
+  StatefulSet's stable per-pod DNS name, so a recreated pod keeps its ring
+  identity. Host/Compose deployments still need a stable host or
+  `SERVER_INDEX` for the "dead server returns with the same identity"
+  assumption.
 - If the server holding the client's current membership stub dies,
   `renewConnection()` retries three times and then reconnects through the
   configured seeds.
